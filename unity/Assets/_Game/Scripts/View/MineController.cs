@@ -175,12 +175,14 @@ namespace Game.View
             var board = State.Run.Board;
             var cell = board[r, c];
             if (cell == null) return false;
+            if (State.Tutorial == TutorialStep.Mine && (r != board.Rows - 1 || (c != board.Cols / 2 && c != board.Cols / 2 + 1))) return false;
             if (Armed.HasValue) return TryTool(Armed.Value, r, c);
             if (cell.IsChest) { Toast(Loc.T("Сундук не нажимается. Убери блоки под ним, и он упадёт.")); return false; }
             if (cell.IsStone) { Toast(Loc.T("Камень не взрывается. Убери блоки под ним, и он упадёт с поля.")); StartCoroutine(_view.Shake(cell.Id)); return false; }
             if (cell.Ice) { Toast(Loc.T("Блок во льду. Взорви группу рядом, и лёд треснет.")); StartCoroutine(_view.Shake(cell.Id)); return false; }
             if (board.Group(r, c).Count < 2) { StartCoroutine(_view.Shake(cell.Id)); return false; }
 
+            bool lesson = State.Tutorial == TutorialStep.Mine;
             var frames = new List<Frame>();
             var res = Game.Tap(State, r, c, _rng, p => frames.Add(BoardView.Capture(board, p)));
             if (res == null) return false;
@@ -189,6 +191,7 @@ namespace Game.View
             else if (_obstacleLine) Hints.MarkSeen("obstacles");
             StartCoroutine(PlayThen(frames, () =>
             {
+                if (lesson && State.Tutorial == TutorialStep.None) Toast(Loc.T("Сундук добыт!"));
                 if (res.Chests.Count >= 2) Toast(Loc.F("Серия: {0} сундука за ход!", res.Chests.Count));
                 if (State.Run.Moves <= 0) _mode = Mode.OutOfMoves;
             }));
@@ -197,12 +200,13 @@ namespace Game.View
 
         public void Arm(Tool tool)
         {
-            if (Busy || _mode != Mode.Play) return;
+            if (Busy || _mode != Mode.Play || State.Tutorial == TutorialStep.Mine) return;
             if (Armed == tool) { Armed = null; return; }
-            int left = tool == Tool.Broom ? State.Brooms : State.Hammers;
+            int left = Game.ToolCount(State, tool);
             if (left < 1)
             {
-                if (Game.CanWatchAdForTools(State)) _mode = Mode.NoTools;
+                if (tool == Tool.Saw) Toast(Loc.T("Пилу можно взять в мастерской на карте"));
+                else if (Game.CanWatchAdForTools(State)) _mode = Mode.NoTools;
                 else Toast(Loc.F("{0}: кончились, новые завтра", ToolName(tool)));
                 return;
             }
@@ -217,7 +221,7 @@ namespace Game.View
             var res = Game.UseTool(State, tool, r, c, _rng, p => frames.Add(BoardView.Capture(board, p)));
             if (res == null) { Toast(Loc.T("Тут нечего убирать")); return false; }
             Armed = null;
-            Sfx.Play(tool == Tool.Broom ? "broom" : "hammer");
+            Sfx.Play(tool == Tool.Hammer ? "hammer" : "broom");
             StartCoroutine(PlayThen(frames, () => { if (State.Run.Moves <= 0) _mode = Mode.OutOfMoves; }));
             return true;
         }
@@ -252,6 +256,7 @@ namespace Game.View
         /// <summary>The ↻ button: ask first, since it costs a ticket.</summary>
         public void AskRestart()
         {
+            if (State.Tutorial == TutorialStep.Mine) return;
             if (Busy || State.Run == null || _mode != Mode.Play) return;
             // Out of tickets: the same window offers an ad for tickets, or says new ones come tomorrow.
             if (State.Tickets < 1 && !Game.CanWatchAdForTickets(State)) { Toast(Loc.T("Билеты кончились, начать заново можно завтра")); return; }
@@ -280,7 +285,13 @@ namespace Game.View
             _toastUntil = Time.time + 2.5f;
         }
 
-        private static string ToolName(Tool t) => t == Tool.Broom ? Loc.T("Метла") : Loc.T("Молоток");
+        private static string ToolName(Tool t) => t switch
+        {
+            Tool.Broom => Loc.T("Метла"),
+            Tool.Hammer => Loc.T("Молоток"),
+            Tool.Saw => Loc.T("Пила"),
+            _ => "",
+        };
 
         private static string Plural(int n, string one, string few, string many) => Loc.Plural(n, one, few, many);
 

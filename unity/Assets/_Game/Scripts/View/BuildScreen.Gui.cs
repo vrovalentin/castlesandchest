@@ -138,10 +138,10 @@ namespace Game.View
         /// Finger scrolling for the page: IMGUI's scroll view only scrolls with a wheel or its bar.
         /// A press that moves more than a few points becomes a drag, and its release presses no button.
         /// </summary>
-        private void DragScroll(Rect view)
+        private void DragScroll(Rect view, ref Vector2 scroll, float contentHeight)
         {
             var e = Event.current;
-            float max = Mathf.Max(0, _contentH - view.height);
+            float max = Mathf.Max(0, contentHeight - view.height);
             switch (e.type)
             {
                 case EventType.MouseDown when view.Contains(e.mousePosition):
@@ -154,7 +154,7 @@ namespace Game.View
                     if (!_dragging && Mathf.Abs(e.mousePosition.y - _pressAt.y) > 12) _dragging = true;
                     if (_dragging)
                     {
-                        _scroll.y = Mathf.Clamp(_scroll.y - e.delta.y, 0, max);
+                        scroll.y = Mathf.Clamp(scroll.y - e.delta.y, 0, max);
                         _flingSpeed = Mathf.Lerp(_flingSpeed, -e.delta.y / Mathf.Max(Time.unscaledDeltaTime, 0.008f), 0.5f);
                         GUIUtility.hotControl = 0;
                         e.Use();
@@ -171,14 +171,14 @@ namespace Game.View
                     else _flingSpeed = 0;
                     break;
                 case EventType.ScrollWheel when view.Contains(e.mousePosition):
-                    _scroll.y = Mathf.Clamp(_scroll.y + e.delta.y * 24, 0, max);
+                    scroll.y = Mathf.Clamp(scroll.y + e.delta.y * 24, 0, max);
                     _flingSpeed = 0;
                     e.Use();
                     break;
                 case EventType.Repaint when !_pressInView && Mathf.Abs(_flingSpeed) > 20:
-                    _scroll.y = Mathf.Clamp(_scroll.y + _flingSpeed * Time.unscaledDeltaTime, 0, max);
+                    scroll.y = Mathf.Clamp(scroll.y + _flingSpeed * Time.unscaledDeltaTime, 0, max);
                     _flingSpeed *= Mathf.Exp(-4f * Time.unscaledDeltaTime);
-                    if (_scroll.y <= 0 || _scroll.y >= max) _flingSpeed = 0;
+                    if (scroll.y <= 0 || scroll.y >= max) _flingSpeed = 0;
                     break;
             }
         }
@@ -200,7 +200,11 @@ namespace Game.View
             float groundY = cardsTop - 30;
             if (_mapOpen)
             {
+                GUI.enabled = !_albumOpen && !_workshopOpen;
                 DrawMap(w, h);
+                GUI.enabled = true;
+                if (_albumOpen) DrawAlbum(w, h);
+                else if (_workshopOpen) DrawWorkshop(w, h);
                 return;
             }
             // The land of the building's zone (beach, meadow, snow, desert, volcano) fills the screen; where its open
@@ -217,7 +221,7 @@ namespace Game.View
             DrawScene(new Rect(x0, 0, colW, groundY + 74), groundY);
 
             // Behind an open window the page doesn't take clicks.
-            GUI.enabled = _reward == null && !_donePanel && !_askStartOver && !_storageOpen && !_chestsOpen && !_settingsOpen && !_calendarOpen && !_partHelpOpen;
+            GUI.enabled = _reward == null && !_donePanel && !_askStartOver && !_storageOpen && !_chestsOpen && !_settingsOpen && !_calendarOpen && !_partHelpOpen && !_albumOpen;
             DrawHeader(new Rect(x0 + pad, 16, inner, 100));
             if (GUI.enabled) CastleTap(cardsTop - 8);
             if (hasNext) DrawNext(x0 + pad, cardsTop, inner);
@@ -237,6 +241,7 @@ namespace Game.View
             if (_reward != null) DrawRewardPanel(w, h);
             else if (_calendarOpen) DrawCalendarPanel(w, h);
             else if (_askStartOver) DrawStartOverPanel(w, h);
+            else if (_albumOpen) DrawAlbum(w, h);
             else if (_settingsOpen) DrawSettingsPanel(w, h);
             else if (_partHelpOpen) DrawPartHelp(w, h);
             else if (_storageOpen) DrawStorageWindow(w, h);
@@ -249,11 +254,17 @@ namespace Game.View
         /// <summary>For a new player: an arrow over the button to tap next, until they have done it once.</summary>
         private void ShowPointer()
         {
-            if (Hints.Showing || _reward != null || _donePanel || _askStartOver || _settingsOpen || _calendarOpen || _partHelpOpen || _storageOpen || _chestsOpen || _flying.Count > 0 || Placing) return;
+            if (Hints.Showing || _reward != null || _donePanel || _askStartOver || _settingsOpen || _albumOpen || _calendarOpen || _partHelpOpen || _storageOpen || _chestsOpen || _flying.Count > 0 || Placing) return;
             int next = Game.NextSlot(State);
             if (next < 0) return;
             bool have = State.Count(Game.CastleOf(State).Slots[next]) > 0;
             // The arrow says where, one short line says why: no walls of text for a new player.
+            switch (State.Tutorial)
+            {
+                case TutorialStep.OpenChest: Pointer.Show("chest", _chestsAt, into: true); return;
+                case TutorialStep.PlaceClay: if (have) Pointer.Show("place", _placeAt); return;
+                case TutorialStep.Mine: Pointer.Show("mine", _mineAt, into: true); return;
+            }
             if (have) Pointer.Show("place", _placeAt); // the glowing slot and the button say it; a caption here covered the card
             else if (State.Chests.Count > 0) Pointer.Show("chest", _chestsAt, into: true); // the tile says «Сундуки» itself
             else if (State.Run != null || State.Tickets > 0) Pointer.Show("mine", _mineAt, into: true); // the button says «Добывать» itself
@@ -297,6 +308,7 @@ namespace Game.View
             GUIUtility.ScaleAroundPivot(new Vector2(k, k), sr.center);
             GUI.Label(sr, text, score);
             GUI.matrix = m;
+            DrawAlbumButton(new Rect(r.x, sr.y, 195, 46));
         }
 
         private int _shownScore = -1;
@@ -538,7 +550,7 @@ namespace Game.View
         /// <summary>All chests on hand, alike ones grouped with a count. Tap one to open it, or open them all.</summary>
         private void DrawChestsWindow(float w, float h)
         {
-            var groups = State.Chests.Select((ch, i) => (ch, i)).GroupBy(x => (x.ch.Color, x.ch.Stars))
+            var groups = State.Chests.Select((ch, i) => (ch, i)).GroupBy(x => (x.ch.Color, x.ch.Stars, x.ch.RewardPart))
                 .OrderByDescending(g => g.Key.Stars).ThenBy(g => g.Key.Color)
                 .Select(g => (chest: g.First().ch, last: g.Max(x => x.i), n: g.Count())).ToList();
             if (groups.Count == 0) { _chestsOpen = false; return; }
@@ -716,8 +728,16 @@ namespace Game.View
                 : State.Tickets > 0 ? Loc.F("Добывать · {0} ходов  <size=22>билетов: {1}</size>", State.Opts.Moves, State.Tickets)
                 : ad ? Loc.F("+{0} билета · реклама  <size=22>билеты кончились</size>", Game.Rules.AdTickets)
                 : Loc.T("Билеты кончились, новые завтра");
+            var order = State.Run == null && State.Tickets > 0 ? Game.OrderPart(State) : null;
+            if (order != null)
+            {
+                var resident = Residents.Of(Game.CastleOf(State).Id);
+                text = string.IsNullOrEmpty(resident.Portrait) ? Loc.F("Заказ жителя: {0}", Game.Catalog.NameOf(order))
+                    : Loc.F("{0} просит: {1}", Game.Catalog.NameOf(resident.Portrait), Game.Catalog.NameOf(order));
+            }
             _mineAt = r;
-            if (GUI.Button(r, text, _mineBtn) && _reward == null)
+            bool ready = State.Tutorial != TutorialStep.OpenChest && State.Tutorial != TutorialStep.PlaceClay;
+            if (GUI.Button(r, text, _mineBtn) && _reward == null && ready)
             {
                 if (State.Run == null && State.Tickets < 1)
                 {
@@ -726,6 +746,7 @@ namespace Game.View
                 }
                 else Later(() => { Pointer.MarkDone("mine"); _toMine?.Invoke(); });
             }
+            if (order != null) GameArt.DrawPart(new Rect(r.x + 15, r.y + 17, 66, 66), order, Game.Catalog.TierOf(order));
         }
 
         // ---------- windows ----------
@@ -812,7 +833,10 @@ namespace Game.View
 
             // Where the building ends up: as big as fits between the title and the card.
             const float top = 196;
-            float cardH = 330, cardTop = h - 24 - cardH, bottom = cardTop - 24;
+            var carryChoices = Game.CarryChoices(State);
+            if (carryChoices.Count > 0 && !carryChoices.Contains(_carryPart)) _carryPart = carryChoices[0];
+            float cardH = carryChoices.Count > 0 ? 430 : 330;
+            float cardTop = h - 24 - cardH, bottom = cardTop - 24;
             float foot = Art != null ? Art.FootRight - Art.FootLeft : 0.6f;
             float fb = Art != null ? Art.FootBottom : 0.98f;
             float size = Mathf.Min(w * 0.94f / Mathf.Max(0.45f, foot), (bottom - top) / fb);
@@ -876,7 +900,7 @@ namespace Game.View
             }
             if (!last && !State.Replaying)
             {
-                var bp = Game.PreviewBurn(State);
+                var bp = Game.PreviewBurn(State, _carryPart);
                 var lost = new List<string>();
                 if (bp.Parts > 0) lost.Add(Loc.F("деталей: {0}", bp.Parts));
                 if (bp.Chests > 0) lost.Add(Loc.F("закрытых сундуков: {0}", bp.Chests));
@@ -884,7 +908,21 @@ namespace Game.View
             }
             else lines.Add(Loc.T("<size=19>Новые замки скоро появятся. А пока можно пройти всё заново: очки, рекорд и билеты останутся.</size>"));
             _showText ??= new GUIStyle(_nightBody) { richText = true, alignment = TextAnchor.MiddleCenter };
-            GUI.Label(new Rect(card.x + 34, card.y + 26, card.width - 68, cardH - 160), string.Join("\n", lines), _showText);
+            GUI.Label(new Rect(card.x + 34, card.y + 26, card.width - 68, cardH - (carryChoices.Count > 0 ? 250 : 160)), string.Join("\n", lines), _showText);
+            if (carryChoices.Count > 0)
+            {
+                string selection = Loc.F("С собой: {0}", Game.Catalog.NameOf(_carryPart));
+                if (Game.Catalog.Castles[State.CastleIndex + 1].Slots.Contains(_carryPart))
+                    selection += Loc.T(" · пригодится дальше");
+                var choose = new Rect(card.x + 54, card.yMax - 228, card.width - 108, 75);
+                if (carryChoices.Count > 1)
+                {
+                    selection += "  ↻";
+                    if (SmallGoldButton(choose, selection, 23))
+                        Later(() => _carryPart = carryChoices[(carryChoices.IndexOf(_carryPart) + 1) % carryChoices.Count]);
+                }
+                else GUI.Label(choose, selection, _showText);
+            }
             if (GoldButton(new Rect(card.center.x - 170, card.yMax - 126, 340, 100), last ? Loc.T("Пройти заново") : Loc.T("Далее"), 40) && show >= 1)
                 Later(NextCastle, click: false);
             GUI.color = Color.white;
@@ -938,8 +976,15 @@ namespace Game.View
         private void DrawCalendarPanel(float w, float h)
         {
             Dim(w, h);
-            var gift = _s.NewGift ?? new DailyGift { Day = Mathf.Max(1, State.Streak) };
             var cal = Game.Rules.Calendar;
+            int dayIndex = Mathf.Clamp(State.Streak, 1, cal.Length) - 1;
+            var gift = _s.NewGift ?? new DailyGift
+            {
+                Day = dayIndex + 1,
+                Brooms = Game.Rules.DailyBrooms + cal[dayIndex].Brooms,
+                Hammers = Game.Rules.DailyHammers + cal[dayIndex].Hammers,
+                Tickets = Game.Rules.DailyTickets + cal[dayIndex].Tickets,
+            };
             float pw = Mathf.Min(680, w - 40), ph = 730;
             var r = new Rect((w - pw) / 2, h / 2 - ph / 2, pw, ph);
             NightWindow(r, Loc.T("Подарок дня"));
@@ -980,7 +1025,7 @@ namespace Game.View
             GUI.Label(new Rect(r.x + 30, ty, r.width - 60, 44), Loc.F("Подарок дня {0}: {1}", gift.Day, GiftText(bonus, ", ")), got);
             GUI.Label(new Rect(r.x + 30, ty + 46, r.width - 60, 60), Loc.F("И как каждый день: {0}", GiftText(daily, ", ")), rest);
             if (GoldButton(new Rect(r.x + 90, r.yMax - 130, r.width - 180, 96), Loc.T("Забрать"), 36))
-                Later(() => { _calendarOpen = false; _s.NewGift = null; Sfx.Play("collect"); });
+                Later(() => { _calendarOpen = false; _s.NewGift = null; State.TutorialGiftPending = false; _s.Save(); Sfx.Play("collect"); });
         }
 
         private static string GiftText(DailyGift g, string sep)
@@ -1029,6 +1074,56 @@ namespace Game.View
             if (GUI.Button(new Rect(r.x + 60 + bw + 12, y, bw, 56), Loc.T("Начать сначала"), small))
                 Later(() => { _settingsOpen = false; AskStartOver(); });
             if (GoldButton(new Rect(r.x + 70, r.yMax - 124, r.width - 140, 96), Loc.T("Готово"), 34)) Later(() => _settingsOpen = false);
+        }
+
+        private void DrawAlbumButton(Rect rect)
+        {
+            if (State.Tutorial == TutorialStep.None && SmallGoldButton(rect, Loc.T("Фигурки"), 22))
+                Later(OpenAlbum);
+        }
+
+        private void OpenAlbum()
+        {
+            _albumOpen = true;
+            _albumScroll = Vector2.zero;
+            _albumFigure = null;
+        }
+
+        private void DrawAlbum(float w, float h)
+        {
+            Dim(w, h);
+            float width = Mathf.Min(720, w - 48), height = Mathf.Min(1040, h - 48);
+            var box = new Rect((w - width) / 2, (h - height) / 2, width, height);
+            var figures = Game.Catalog.Parts.Where(p => p.Tier == Game.Rules.KeepTier).ToList();
+            NightWindow(box, Loc.F("Фигурки · {0}/{1}", State.Figures.Count, figures.Count));
+            float cellWidth = (width - 92) / 3;
+            const float cellHeight = 150;
+            var viewport = new Rect(box.x + 32, box.y + 112, width - 64, height - 340);
+            var contents = new Rect(0, 0, viewport.width - 24, Mathf.CeilToInt(figures.Count / 3f) * cellHeight);
+            DragScroll(viewport, ref _albumScroll, contents.height);
+            _albumScroll = GUI.BeginScrollView(viewport, _albumScroll, contents);
+            var name = new GUIStyle(_nightBody) { fontSize = 19, alignment = TextAnchor.MiddleCenter };
+            for (int i = 0; i < figures.Count; i++)
+            {
+                var part = figures[i];
+                bool found = State.Figures.Contains(part.Id);
+                var tile = new Rect(i % 3 * cellWidth + 4, i / 3 * cellHeight + 4, cellWidth - 8, cellHeight - 8);
+                GUI.DrawTexture(tile, UiArt.Round(new Color32(64, 34, 90, 255), part.Id == _albumFigure ? Gold : NightInk, 15, 3));
+                if (found)
+                {
+                    if (GUI.Button(tile, GUIContent.none, _invisible)) { string id = part.Id; Later(() => _albumFigure = id); }
+                    GameArt.DrawPart(new Rect(tile.center.x - 42, tile.y + 5, 84, 84), part.Id, part.Tier);
+                }
+                else GUI.Label(new Rect(tile.x, tile.y + 12, tile.width, 70), "?", _showText ?? _nightBody);
+                GUI.Label(new Rect(tile.x + 4, tile.y + 90, tile.width - 8, 46), found ? Game.Catalog.NameOf(part.Id) : Loc.T("Не найдено"), name);
+            }
+            GUI.EndScrollView();
+            var resident = Game.Catalog.Castles.Select(c => Residents.Of(c.Id)).FirstOrDefault(r => _albumFigure != null && r.Portrait == _albumFigure);
+            string detail = _albumFigure == null ? Loc.T("Найденные фигурки остаются здесь. Тапни фигурку, чтобы узнать о ней больше.")
+                : Game.Catalog.NameOf(_albumFigure) + (resident == null ? "" : "\n" + resident.Done);
+            GUI.Label(new Rect(box.x + 36, viewport.yMax + 12, width - 72, 105), detail, _nightBody);
+            if (GoldButton(new Rect(box.center.x - 145, box.yMax - 96, 290, 72), Loc.T("Готово"), 32))
+                Later(() => _albumOpen = false);
         }
 
         private void DrawPrivacy(float w, float h)

@@ -101,6 +101,7 @@ namespace Game.View
             GUIUtility.keyboardControl = 0;
             Mine.gameObject.SetActive(false);
             Build.enabled = true;
+            Build.ShowDailyGift();
             Session.Save();
             Music.Play("music_build");
         }

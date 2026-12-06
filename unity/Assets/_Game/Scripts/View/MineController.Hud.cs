@@ -142,6 +142,25 @@ namespace Game.View
             UiArt.UseGameFont(this);
         }
 
+        private Rect MineCellRect(int row, int col, float scale)
+        {
+            var p = _cam.WorldToScreenPoint(_view.transform.TransformPoint(_view.CellPos(row, col)));
+            float size = Screen.height / (2 * _cam.orthographicSize * scale);
+            return new Rect(p.x / scale - size / 2, (Screen.height - p.y) / scale - size / 2, size, size);
+        }
+
+        private void DrawOrderBadges(Board board, float scale)
+        {
+            if (Busy || Event.current.type != EventType.Repaint) return;
+            for (int row = 0; row < board.Rows; row++)
+                for (int col = 0; col < board.Cols; col++)
+                {
+                    var cell = board[row, col];
+                    if (cell != null && cell.IsChest && !string.IsNullOrEmpty(cell.RewardPart))
+                        GameArt.DrawChestReward(MineCellRect(row, col, scale), cell.RewardPart);
+                }
+        }
+
         private void OnGUI()
         {
             if (_s == null) return;
@@ -152,12 +171,24 @@ namespace Game.View
             var L = Layout();
 
             var run = State.Run;
+            // The scripted first chest teaches falling; explain free play once its celebration is over.
+            bool mineHelp = false;
+            if (run != null && _mode == Mode.Play && !Busy && State.Tutorial == TutorialStep.None &&
+                !(_toast != null && Time.time < _toastUntil))
+            {
+                float helpWidth = Mathf.Min(660, w - 32);
+                mineHelp = Hints.Want("mine-rules", new Rect((w - helpWidth) / 2, (h - 600) / 2, helpWidth, 600),
+                    Loc.T("<b>Как добывать сундуки</b>\n\nТапай по группе из 2 и больше соседних блоков одного цвета. Из 4 и больше получится сундук!\n\nЧем больше группа, тем больше звёзд у сундука и больше деталей внутри.\n\nУбирай блоки под сундуком. Когда он упадёт за нижний край поля — он твой!\n\nНа стройке открой добытые сундуки и поставь детали."));
+                // Closing the bubble must not spend a move on the board underneath it.
+                if (mineHelp) _playAt = Time.unscaledTime;
+            }
             // First-run lines in a strip under the board: they don't block the board and go away after a move.
             string line = null;
             _obstacleLine = false;
             if (run != null && _mode == Mode.Play)
             {
-                if (!Hints.Seen("board")) line = Loc.T("Тапай 2+ одинаковых блока.\nИз 4+ получится сундук!");
+                if (State.Tutorial == TutorialStep.Mine) line = Loc.T("Тапни по паре под сундуком.");
+                else if (!Hints.Seen("board")) line = Loc.T("Тапай 2+ одинаковых блока.\nИз 4+ получится сундук!");
                 else if (!Hints.Seen("obstacles") && HasObstacles(run.Board))
                 {
                     line = Loc.T("Лёд треснет от взрыва рядом.\nКамень не взрывается, он падает с поля.");
@@ -166,12 +197,27 @@ namespace Game.View
             }
             if (run != null)
             {
-                GUI.enabled = !Busy && _mode == Mode.Play;
+                GUI.enabled = !Busy && _mode == Mode.Play && !mineHelp;
                 DrawBar(L.Bar, run);
                 DrawNeeds(L.Needs);
                 DrawTools(L.Tools);
                 GUI.enabled = true;
                 DrawGot(L.Got, run.Got);
+                if (_mode == Mode.Play)
+                {
+                    DrawOrderBadges(run.Board, s);
+                    if (!Busy && State.Tutorial == TutorialStep.Mine)
+                    {
+                        int col = run.Board.Cols / 2, row = run.Board.Rows - 1;
+                        var a = MineCellRect(row, col, s);
+                        var b = MineCellRect(row, col + 1, s);
+                        var tint = GUI.color;
+                        GUI.color = new Color(1, 0.9f, 0.45f, 0.28f + 0.12f * Mathf.Sin(Time.unscaledTime * 5));
+                        GUI.DrawTexture(a, Texture2D.whiteTexture);
+                        GUI.DrawTexture(b, Texture2D.whiteTexture);
+                        GUI.color = tint;
+                    }
+                }
             }
 
             if (line != null && !(_toast != null && Time.time < _toastUntil))
@@ -343,20 +389,25 @@ namespace Game.View
             return Mathf.Clamp(rows, 1, 4);
         }
 
-        // ---------- broom and hammer ----------
+        // ---------- tools ----------
 
         private void DrawTools(Rect r)
         {
             const float bw = 176, gap = 12;
             ToolButton(new Rect(r.x, r.y, bw, r.height), Tool.Broom, UiArt.Broom, State.Brooms);
             ToolButton(new Rect(r.x + bw + gap, r.y, bw, r.height), Tool.Hammer, UiArt.Hammer, State.Hammers);
+            ToolButton(new Rect(r.x + 2 * (bw + gap), r.y, bw, r.height), Tool.Saw, UiArt.Saw, State.Saws);
             // A line only while a tool is armed; the board itself is taught by the first-run hint.
-            string hint = Armed == Tool.Broom ? Loc.T("Тапни ряд: все блоки в нём исчезнут. Ход не тратится.")
-                : Armed == Tool.Hammer ? Loc.T("Тапни блок: он исчезнет. Ход не тратится.")
-                : null;
+            string hint = Armed switch
+            {
+                Tool.Broom => Loc.T("Весь ряд"),
+                Tool.Hammer => Loc.T("Одна клетка"),
+                Tool.Saw => Loc.T("Три клетки в ряд"),
+                _ => null,
+            };
             if (hint == null) return;
-            float hx = r.x + 2 * bw + gap + 16;
-            GUI.Label(new Rect(hx, r.y, r.xMax - hx, r.height), hint, _hint);
+            float hx = r.x + 3 * (bw + gap);
+            GUI.Label(new Rect(hx, r.y, r.xMax - hx, r.height), hint + "\n" + Loc.T("Без траты хода"), _hint);
         }
 
         private void ToolButton(Rect r, Tool tool, Texture2D icon, int left)
@@ -364,7 +415,8 @@ namespace Game.View
             var old = GUI.color;
             if (left < 1) GUI.color = new Color(1, 1, 1, 0.55f);
             if (GUI.Button(r, ToolName(tool), Armed == tool ? _toolOn : _tool)) Arm(tool);
-            GUI.DrawTexture(new Rect(r.x + 10, r.y + (r.height - 54) / 2, 54, 54), icon, ScaleMode.ScaleToFit);
+            if (icon != null)
+                GUI.DrawTexture(new Rect(r.x + 10, r.y + (r.height - 54) / 2, 54, 54), icon, ScaleMode.ScaleToFit);
             GUI.color = old;
             GUI.Label(new Rect(r.xMax - 26, r.y - 8, 32, 32), left.ToString(), _badge);
         }
@@ -450,7 +502,7 @@ namespace Game.View
         /// <summary>The chests of the finished run as pictures, one per kind, with a count badge top-right.</summary>
         private void SummaryChests()
         {
-            var groups = _summary.Got.GroupBy(ch => (ch.Color, ch.Stars))
+            var groups = _summary.Got.GroupBy(ch => (ch.Color, ch.Stars, ch.RewardPart))
                 .OrderByDescending(g => g.Key.Stars).ThenBy(g => g.Key.Color)
                 .Select(g => (chest: g.First(), n: g.Count() * (_doubled ? 2 : 1))).ToList();
             if (groups.Count == 0) { _contentH = 0; return; }

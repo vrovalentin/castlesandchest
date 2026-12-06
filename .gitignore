@@ -3,6 +3,8 @@ node_modules/
 
 # WebGL and other player builds
 /Builds/
+/build.log
+/build_android.log
 __pycache__/
 
 # Hand-cut Photoshop files of buildings (big, kept in the project folder, not in git)

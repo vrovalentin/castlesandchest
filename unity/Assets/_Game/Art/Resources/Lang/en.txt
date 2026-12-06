@@ -218,6 +218,15 @@
 Окна и двери	Windows and doors
 Декор	Decor
 Фигурки	Figurines
+Пила	Saw
+Весь ряд	Whole row
+Одна клетка	One tile
+Три клетки в ряд	Three tiles in a row
+Без траты хода	No move spent
+Пилу можно взять в мастерской на карте	Get a saw from the workshop on the map
+Мастерская	Workshop
+Мастер приготовил подарок. Выбери один инструмент для шахты.	The craftsman has a gift for you. Choose one tool for the mine.
+Мастер готовит новый подарок за каждые три достроенных здания.	The craftsman prepares a new gift for every three completed buildings.
 Начнём с маленькой башни. С неё видно всё королевство!	Let's start with a little tower. You can see the whole kingdom from it!
 Башня готова! Сверху видно, куда идти дальше.	The tower is done! From the top you can see where to go next.
 Принцесса устала жить в палатке. Рыцарь тоже, но молчит.	The princess is tired of living in a tent. So is the knight, but he keeps quiet.
@@ -296,3 +305,14 @@
 У тебя 1 деталь уровня {0}, нужна ещё одна.	You have 1 Lv. {0} part, you need one more.
 Деталей уровня {0} у тебя: {1}. Хватает, можно собрать!	Your Lv. {0} parts: {1}. Enough to merge!
 Открыть склад	Open storage
+Сундук добыт!	Chest collected!
+Тапни по паре под сундуком.	Tap the matching pair below the chest.
+Фигурки · {0}/{1}	Figurines · {0}/{1}
+Не найдено	Not found
+Найденные фигурки остаются здесь. Тапни фигурку, чтобы узнать о ней больше.	The figurines you discover stay here. Tap one to learn more.
+Заказ жителя: {0}	Resident request: {0}
+{0} просит: {1}	{0} asks for: {1}
+С собой: {0}	Take with you: {0}
+ · пригодится дальше	 · needed at the next site
+
+<b>Как добывать сундуки</b>\n\nТапай по группе из 2 и больше соседних блоков одного цвета. Из 4 и больше получится сундук!\n\nЧем больше группа, тем больше звёзд у сундука и больше деталей внутри.\n\nУбирай блоки под сундуком. Когда он упадёт за нижний край поля — он твой!\n\nНа стройке открой добытые сундуки и поставь детали.	<b>How to collect chests</b>\n\nTap a group of 2 or more touching blocks of the same colour. A group of 4 or more makes a chest!\n\nBigger groups mean more stars on the chest and more parts inside.\n\nClear the blocks below a chest. Once it falls past the bottom of the board, it is yours!\n\nBack at the building site, open your chests and place the parts.

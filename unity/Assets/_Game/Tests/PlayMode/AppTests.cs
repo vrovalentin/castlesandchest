@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Linq;
+using Game.Core;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -165,6 +166,86 @@ namespace Game.View.Tests
             Assert.AreSame(run, _app.Session.State.Run, "the same run continues");
             Assert.AreEqual(17, _app.Session.State.Tickets, "no second ticket");
             Assert.AreEqual(100, _app.Mine.CellViewCount);
+        }
+
+        [UnityTest]
+        public IEnumerator WorkshopSawOrderAndMoveSurviveSaving()
+        {
+            var session = _app.Session;
+            var game = session.Game;
+            var s = session.State;
+            s.Chests.Clear();
+            Assert.IsTrue(game.ClaimWorkshop(s, Tool.Saw));
+            Assert.IsFalse(game.ClaimWorkshop(s, Tool.Saw), "a gift cannot be claimed twice");
+            // Restore through the same JSON format as an actual app restart.
+            void Reload()
+            {
+                string json = JsonUtility.ToJson(SaveMapper.ToSave(session.State, game.Catalog));
+                session.State = SaveMapper.FromSave(JsonUtility.FromJson<SaveData>(json), game.Catalog);
+            }
+            Reload();
+            s = session.State;
+            Assert.AreEqual(1, s.Saws);
+            Assert.IsFalse(game.CanClaimWorkshop(s));
+            var slots = game.CastleOf(s).Slots;
+            int first = slots.Length * 2 / 3;
+            for (int i = 0; i < first; i++)
+            {
+                s.Add(slots[i], 1);
+                Assert.IsTrue(_app.Build.PlaceSlot(i));
+            }
+            string requested = game.OrderPart(s);
+            Assert.IsNotNull(requested);
+            _app.ShowMine();
+            yield return null;
+            var board = s.Run.Board;
+            int row = board.Rows - 1, col = board.Cols / 2;
+            int moves = s.Run.Moves;
+            _app.Mine.Arm(Tool.Saw);
+            Assert.IsTrue(_app.Mine.TryTap(row, col));
+            float until = Time.realtimeSinceStartup + 10;
+            while (_app.Mine.Busy && Time.realtimeSinceStartup < until) yield return null;
+            Assert.IsFalse(_app.Mine.Busy);
+            Assert.Zero(s.Saws);
+            Assert.AreEqual(moves, s.Run.Moves, "a saw spends no move");
+            _app.ShowBuild();
+            Reload();
+            s = session.State;
+            Assert.Zero(s.Saws, "the spent saw stays spent after reload");
+            _app.ShowMine();
+            yield return null;
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.IsTrue(_app.Mine.TryTap(row, col));
+                until = Time.realtimeSinceStartup + 10;
+                while (_app.Mine.Busy && Time.realtimeSinceStartup < until) yield return null;
+                Assert.IsFalse(_app.Mine.Busy);
+            }
+            Assert.IsTrue(s.OrderClaimed);
+            Assert.IsTrue(s.Chests.Any(ch => ch.RewardPart == requested));
+            _app.ShowBuild();
+            Reload();
+            s = session.State;
+            Assert.IsTrue(s.OrderClaimed);
+            Assert.IsNull(game.OrderPart(s));
+            Assert.Contains(requested, _app.Build.OpenChests());
+            _app.Build.CloseReward();
+            foreach (var id in slots.Skip(game.NextSlot(s))) s.Add(id, 1);
+            _app.Build.PlaceAll();
+            Assert.IsTrue(_app.Build.CastleDonePanel);
+            foreach (var part in game.Catalog.Parts.Where(p => p.Tier < game.Rules.KeepTier))
+                s.Inventory[part.Id] = 0;
+            s.Inventory["door"] = 2;
+            _app.Build.NextCastle();
+            Assert.IsTrue(_app.Build.MapOpen);
+            Assert.AreEqual(1, s.CastleIndex);
+            Assert.AreEqual(1, s.Count("door"));
+            Assert.IsNull(s.Run);
+            Assert.IsFalse(s.OrderClaimed);
+            Reload();
+            Assert.AreEqual(1, session.State.CastleIndex);
+            Assert.AreEqual(1, session.State.Count("door"));
+            Assert.AreEqual(1, session.State.WorkshopClaims);
         }
 
         [UnityTest]

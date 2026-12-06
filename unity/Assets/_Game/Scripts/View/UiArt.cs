@@ -115,8 +115,9 @@ namespace Game.View
         // Icons drawn by tools/art/make_icons.py; the shapes below stand in if one is missing.
         public static Texture2D Back => Drawn("back") ?? BackShape;
         public static Texture2D Restart => Drawn("restart") ?? RestartShapeIcon;
-        public static Texture2D Hammer => Drawn("hammer") ?? HammerShape;
-        public static Texture2D Broom => Drawn("broom") ?? BroomShape;
+        public static Texture2D Hammer => Drawn("hammer_hud") ?? Drawn("hammer") ?? HammerShape;
+        public static Texture2D Broom => Drawn("broom_hud") ?? Drawn("broom") ?? BroomShape;
+        public static Texture2D Saw => Drawn("saw_hud");
         public static Texture2D Gear => Drawn("gear") ?? BackShape;
         public static Texture2D Next => Drawn("next") ?? BackShape;
         public static Texture2D SoundOn => Drawn("sound_on") ?? BackShape;

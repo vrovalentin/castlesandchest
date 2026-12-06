@@ -26,6 +26,10 @@ namespace Game.View
         private float _doneAt;
         private bool _askStartOver;
         private bool _settingsOpen;
+        private bool _albumOpen;
+        private Vector2 _albumScroll;
+        private string _albumFigure;
+        private string _carryPart;
         /// <summary>The login calendar, shown when today's gift was just given.</summary>
         private bool _calendarOpen;
         /// <summary>The part last made by merging, and when, for its pop in the storage window.</summary>
@@ -51,8 +55,13 @@ namespace Game.View
         public void Init(GameSession session, Action toMine)
         {
             _s = session;
-            _calendarOpen = session.NewGift.HasValue;
+            ShowDailyGift();
             _toMine = toMine;
+        }
+
+        public void ShowDailyGift()
+        {
+            if (State.Tutorial == TutorialStep.None && (_s.NewGift.HasValue || State.TutorialGiftPending)) _calendarOpen = true;
         }
 
         // ---------- actions (public for tests) ----------
@@ -154,10 +163,11 @@ namespace Game.View
         {
             bool replay = State.Replaying;
             if (Game.IsLastCastle(State)) _s.RestartDemo();
-            else { Game.NextCastle(State); _s.Save(); }
+            else { Game.NextCastle(State, _carryPart ?? Game.CarryChoices(State).FirstOrDefault()); _s.Save(); }
             // A natural break between castles: the store may show a fullscreen ad here.
             Sdk.Interstitial();
             _donePanel = false;
+            _carryPart = null;
             _storageOpen = false;
             _chestsOpen = false;
             ResetPlacing();
@@ -194,6 +204,8 @@ namespace Game.View
         /// <summary>The back button: closes the open window. False when nothing was open.</summary>
         public bool Back()
         {
+            if (_workshopOpen) { _workshopOpen = false; return true; }
+            if (_albumOpen) { _albumOpen = false; return true; }
             if (_mapOpen) { CloseMap(); return true; }
             if (_reward != null) { CloseReward(); return true; }
             if (_settingsOpen) { _settingsOpen = false; return true; }

@@ -18,6 +18,7 @@ namespace Game.Core
         public int Stars;
         /// <summary>A block under ice: it does not join groups until an explosion next to it breaks the ice.</summary>
         public bool Ice;
+        public string RewardPart;
 
         public bool IsBlock => Kind == CellKind.Block;
         public bool IsChest => Kind == CellKind.Chest;
@@ -31,7 +32,8 @@ namespace Game.Core
     {
         public int Color;
         public int Stars;
-        public Chest(int color, int stars) { Color = color; Stars = stars; }
+        public string RewardPart;
+        public Chest(int color, int stars, string rewardPart = null) { Color = color; Stars = stars; RewardPart = rewardPart; }
         public override string ToString() => $"chest(c{Color},★{Stars})";
     }
 
@@ -71,7 +73,7 @@ namespace Game.Core
         public List<Chest> Chests;
     }
 
-    public enum Tool { Broom, Hammer }
+    public enum Tool { Broom, Hammer, Saw }
 
     /// <summary>The mining board: groups, chests, gravity, refill. Port of the board part of prototype/core.js.</summary>
     public sealed class Board
@@ -310,19 +312,17 @@ namespace Game.Core
         }
 
         /// <summary>
-        /// Broom clears the blocks and stones of a row, hammer one block or stone (iced or not).
+        /// Broom clears a row, saw a three-cell span, hammer one cell. All can clear blocks and stones.
         /// They spend no move, make no chest and break no ice next to them.
         /// </summary>
         public MoveResult UseTool(Tool tool, int r, int c, CastleInfo castle, IRandom rng, Action<Phase> onPhase = null)
         {
             var cells = new List<Pos>();
             bool Clearable(Cell x) => x != null && (x.IsBlock || x.IsStone);
-            if (tool == Tool.Broom)
-            {
-                for (int x = 0; x < Cols; x++)
-                    if (Clearable(_cells[r, x])) cells.Add(new Pos(r, x));
-            }
-            else if (Clearable(_cells[r, c])) cells.Add(new Pos(r, c));
+            int start = tool == Tool.Broom ? 0 : tool == Tool.Saw ? Math.Max(0, c - 1) : c;
+            int end = tool == Tool.Broom ? Cols - 1 : tool == Tool.Saw ? Math.Min(Cols - 1, c + 1) : c;
+            for (int x = start; x <= end; x++)
+                if (Clearable(_cells[r, x])) cells.Add(new Pos(r, x));
             if (cells.Count == 0) return null;
             var removed = new List<int>(cells.Count);
             foreach (var p in cells) { removed.Add(_cells[p.R, p.C].Id); _cells[p.R, p.C] = null; }
@@ -340,7 +340,7 @@ namespace Game.Core
                 var got = CollectBottom(out int stones);
                 if (got.Count == 0 && stones == 0) break;
                 var batch = new List<Chest>();
-                foreach (var x in got) batch.Add(new Chest(x.Color, x.Stars));
+                foreach (var x in got) batch.Add(new Chest(x.Color, x.Stars, x.RewardPart));
                 collected.AddRange(batch);
                 onPhase?.Invoke(new Phase { Kind = PhaseKind.Collect, Collected = batch, Stones = stones });
             }
@@ -356,7 +356,7 @@ namespace Game.Core
             var left = new List<Chest>();
             for (int r = 0; r < Rows; r++)
                 for (int c = 0; c < Cols; c++)
-                    if (_cells[r, c] != null && _cells[r, c].IsChest) left.Add(new Chest(_cells[r, c].Color, _cells[r, c].Stars));
+                    if (_cells[r, c] != null && _cells[r, c].IsChest) left.Add(new Chest(_cells[r, c].Color, _cells[r, c].Stars, _cells[r, c].RewardPart));
             return left;
         }
     }

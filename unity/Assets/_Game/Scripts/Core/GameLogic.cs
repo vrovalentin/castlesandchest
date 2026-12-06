@@ -13,9 +13,15 @@ namespace Game.Core
         public readonly Catalog Catalog;
         public Rules Rules => Catalog.Rules;
 
-        public GameLogic(Catalog catalog) { Catalog = catalog; }
+        private readonly bool _residentOrders;
 
-        public GameState NewGame()
+        public GameLogic(Catalog catalog, bool residentOrders = true)
+        {
+            Catalog = catalog;
+            _residentOrders = residentOrders;
+        }
+
+        public GameState NewGame(bool guided = false)
         {
             var s = new GameState
             {
@@ -24,8 +30,13 @@ namespace Game.Core
             };
             foreach (var p in Catalog.Parts) s.Inventory[p.Id] = 0;
             // Starting gift so the build screen is not empty.
-            s.Chests.Add(new Chest(0, 2));
-            s.Chests.Add(new Chest(1, 1));
+            s.Tutorial = guided ? TutorialStep.OpenChest : TutorialStep.None;
+            if (guided) s.Chests.Add(new Chest(0, 1, "clay"));
+            else
+            {
+                s.Chests.Add(new Chest(0, 2));
+                s.Chests.Add(new Chest(1, 1));
+            }
             s.Opts.Moves = Catalog.Castles[0].Moves;
             return s;
         }
@@ -95,16 +106,29 @@ namespace Game.Core
         public List<string> OpenChest(GameState s, Chest chest, IRandom rng)
         {
             var output = new List<string>();
+            if (!string.IsNullOrEmpty(chest.RewardPart) && Catalog.TryGetPart(chest.RewardPart, out _))
+            {
+                AwardPart(s, chest.RewardPart);
+                if (s.Tutorial == TutorialStep.OpenChest) s.Tutorial = TutorialStep.PlaceClay;
+                output.Add(chest.RewardPart);
+                return output;
+            }
             var castle = CastleOf(s);
             foreach (int t in ChestTiers(chest, rng))
             {
                 var options = castle.PartsOfTier(t);
                 if (options.Count == 0) continue; // castle has no parts on this tier
                 var id = PickNeeded(s, options, rng);
-                s.Add(id, 1);
+                AwardPart(s, id);
                 output.Add(id);
             }
             return output;
+        }
+
+        private void AwardPart(GameState s, string id)
+        {
+            s.Add(id, 1);
+            if (Catalog.TierOf(id) == Rules.KeepTier) s.Figures.Add(id);
         }
 
         /// <summary>Any 2 parts of one tier → 1 part of the next tier.</summary>
@@ -118,7 +142,7 @@ namespace Game.Core
         public bool Merge(GameState s, string a, string b, string target)
         {
             if (!CanMerge(s, a, b) || Catalog.TierOf(target) != Catalog.TierOf(a) + 1) return false;
-            s.Add(a, -1); s.Add(b, -1); s.Add(target, 1);
+            s.Add(a, -1); s.Add(b, -1); AwardPart(s, target);
             return true;
         }
 
@@ -134,6 +158,8 @@ namespace Game.Core
             if (s.Filled[slot] || slot != NextSlot(s) || s.Count(id) < 1) return false;
             s.Add(id, -1);
             s.Filled[slot] = true;
+            if (Catalog.TierOf(id) == Rules.KeepTier) s.Figures.Add(id);
+            if (s.Tutorial == TutorialStep.PlaceClay) s.Tutorial = TutorialStep.Mine;
             s.Score += Scoring.Place(Catalog.TierOf(id));
             if (IsComplete(s) && !s.Replaying) s.Score += Scoring.Building(s.CastleIndex);
             return true;
@@ -184,7 +210,16 @@ namespace Game.Core
         }
 
         /// <summary>What moving to the next castle will burn and keep.</summary>
-        public BurnPreview PreviewBurn(GameState s)
+        public List<string> CarryChoices(GameState s)
+        {
+            var available = Catalog.Parts.Where(p => p.Tier < Rules.KeepTier && s.Count(p.Id) > 0).ToList();
+            if (available.Count == 0 || s.Replaying || IsLastCastle(s)) return new List<string>();
+            int tier = available.Max(p => p.Tier);
+            var next = Catalog.Castles[s.CastleIndex + 1].Slots;
+            return available.Where(p => p.Tier == tier).OrderByDescending(p => next.Contains(p.Id)).Select(p => p.Id).ToList();
+        }
+
+        public BurnPreview PreviewBurn(GameState s, string carry = null)
         {
             var bp = new BurnPreview { Chests = s.Chests.Count };
             foreach (var p in Catalog.Parts)
@@ -193,16 +228,23 @@ namespace Game.Core
                 if (p.Tier < Rules.KeepTier) bp.Parts += n;
                 else if (n > 0) bp.Kept.Add(new PartCount(p.Id, n));
             }
+            if (CarryChoices(s).Contains(carry)) { bp.Parts--; bp.Kept.Add(new PartCount(carry, 1)); }
             return bp;
         }
 
         /// <summary>Storage below KeepTier and closed chests burn; figurines stay.</summary>
-        public void NextCastle(GameState s)
+        public void NextCastle(GameState s, string carry = null)
         {
             // A castle built again: back home, nothing burns.
             if (s.Replaying) { EndReplay(s); return; }
+            bool keep = CarryChoices(s).Contains(carry);
+            // A new building must not resume a board (or a resident's order) from the previous one.
+            if (s.Run != null) EndRun(s);
             foreach (var id in s.Inventory.Keys.ToList())
                 if (Catalog.TierOf(id) < Rules.KeepTier) s.Inventory[id] = 0;
+            if (keep) s.Add(carry, 1);
+            s.OrderClaimed = false;
+            s.Tutorial = TutorialStep.None;
             s.Chests.Clear();
             s.CastleIndex = Math.Min(s.CastleIndex + 1, Catalog.Castles.Count - 1);
             s.Filled = new bool[CastleOf(s).Slots.Length];
@@ -223,6 +265,14 @@ namespace Game.Core
         }
 
         /// <summary>A run costs one ticket. Null if there are no tickets.</summary>
+        public string OrderPart(GameState s)
+        {
+            int slot = NextSlot(s);
+            var slots = CastleOf(s).Slots;
+            if (!_residentOrders || s.Replaying || s.OrderClaimed || s.Tutorial != TutorialStep.None || slot < slots.Length * 2 / 3 || slot < 0) return null;
+            return Missing(s).Select(p => p.Id).FirstOrDefault(id => Catalog.TierOf(id) >= 4);
+        }
+
         public RunState NewRun(GameState s, IRandom rng)
         {
             if (s.Tickets < 1) return null;
@@ -231,6 +281,25 @@ namespace Game.Core
             int idx = Math.Min(s.CastleIndex, Catalog.Castles.Count - 1);
             s.Run = new RunState { Board = Board.Generate(Rules, castle, rng, Rules.IceFor(idx), Rules.StonesFor(idx)), Moves = s.Opts.Moves };
             s.Runs++;
+            var board = s.Run.Board;
+            int col = board.Cols / 2;
+            if (s.Tutorial == TutorialStep.Mine)
+            {
+                int row = board.Rows - 1;
+                for (int x = 0; x < board.Cols; x++) board[row, x] = new Cell { Id = board.NextId++, Color = x % 2 == 0 ? 1 : 2 };
+                board[row, col].Color = 0;
+                board[row, col + 1].Color = 0;
+                for (int x = col - 1; x <= col + 2; x++) board[row - 1, x] = new Cell { Id = board.NextId++, Color = 1 };
+                board[row - 1, col] = new Cell { Id = board.NextId++, Kind = CellKind.Chest, Stars = 1, RewardPart = "clay" };
+            }
+            else if (OrderPart(s) is string part)
+            {
+                for (int depth = 0; depth < 3; depth++)
+                    for (int x = col - 1; x <= col + 2; x++)
+                        board[board.Rows - 1 - depth, x] = new Cell { Id = board.NextId++, Color = x == col || x == col + 1 ? depth : 3 };
+                board[board.Rows - 4, col + 1] = new Cell { Id = board.NextId++, Color = 3 };
+                board[board.Rows - 4, col] = new Cell { Id = board.NextId++, Kind = CellKind.Chest, Color = Math.Min(Rules.ColorTiers - 1, Catalog.TierOf(part) - 1), Stars = 1, RewardPart = part };
+            }
             return s.Run;
         }
 
@@ -246,14 +315,47 @@ namespace Game.Core
             return res;
         }
 
-        /// <summary>Broom or hammer: spends the tool, not a move.</summary>
+        public int ToolCount(GameState s, Tool tool) => tool switch
+        {
+            Tool.Broom => s.Brooms,
+            Tool.Hammer => s.Hammers,
+            Tool.Saw => s.Saws,
+            _ => 0,
+        };
+
+        private static void AddTool(GameState s, Tool tool, int amount)
+        {
+            switch (tool)
+            {
+                case Tool.Broom: s.Brooms += amount; break;
+                case Tool.Hammer: s.Hammers += amount; break;
+                case Tool.Saw: s.Saws += amount; break;
+            }
+        }
+
+        // The workshop opens after the tutorial. Every three completed buildings unlock another choice.
+        public bool CanClaimWorkshop(GameState s)
+        {
+            int complete = s.Frontier + (FrontierComplete(s) ? 1 : 0);
+            return s.Tutorial == TutorialStep.None && s.WorkshopClaims <= complete / 3;
+        }
+
+        public bool ClaimWorkshop(GameState s, Tool tool)
+        {
+            if (!CanClaimWorkshop(s) || !Enum.IsDefined(typeof(Tool), tool)) return false;
+            s.WorkshopClaims++;
+            AddTool(s, tool, 1);
+            return true;
+        }
+
+        /// <summary>Spends a tool and leaves the move count alone.</summary>
         public MoveResult UseTool(GameState s, Tool tool, int r, int c, IRandom rng, Action<Phase> onPhase = null)
         {
             if (s.Run == null) return null;
-            if (tool == Tool.Broom ? s.Brooms < 1 : s.Hammers < 1) return null;
+            if (ToolCount(s, tool) < 1) return null;
             var res = s.Run.Board.UseTool(tool, r, c, CastleOf(s), rng, onPhase);
             if (res == null) return null;
-            if (tool == Tool.Broom) s.Brooms--; else s.Hammers--;
+            AddTool(s, tool, -1);
             Earn(s, Scoring.Pop(res.Size));
             Collect(s, res.Chests);
             return res;
@@ -263,7 +365,13 @@ namespace Game.Core
         {
             s.Chests.AddRange(chests);
             s.Run.Got.AddRange(chests);
-            foreach (var ch in chests) Earn(s, Scoring.Chest(ch));
+            foreach (var ch in chests)
+            {
+                Earn(s, Scoring.Chest(ch));
+                if (string.IsNullOrEmpty(ch.RewardPart)) continue;
+                if (s.Tutorial == TutorialStep.Mine) s.Tutorial = TutorialStep.None;
+                else s.OrderClaimed = true;
+            }
         }
 
         /// <summary>Points earned in the mine count for the run and for the total.</summary>

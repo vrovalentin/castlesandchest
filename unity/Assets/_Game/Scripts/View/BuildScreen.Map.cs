@@ -21,6 +21,7 @@ namespace Game.View
         }
 
         public static Texture2D Map => Load("Map/map_kingdom");
+        public static Texture2D Workshop => Load("Map/thumb_workshop");
 
         public static Texture2D Thumb(string castleId) => Load("Map/thumb_" + castleId);
 
@@ -73,6 +74,7 @@ namespace Game.View
     public sealed partial class BuildScreen
     {
         private bool _mapOpen;
+        private bool _workshopOpen;
         /// <summary>The place whose card is shown at the bottom.</summary>
         private int _mapPick;
         private float _mapOpenedAt;
@@ -112,7 +114,11 @@ namespace Game.View
             _mapDragging = false;
         }
 
-        public void CloseMap() => _mapOpen = false;
+        public void CloseMap()
+        {
+            _workshopOpen = false;
+            _mapOpen = false;
+        }
 
         private enum Spot { Built, Next, Locked }
 
@@ -140,7 +146,9 @@ namespace Game.View
             GUI.color = Color.white;
             // The map fills the height from the title down to the card (its sea runs a little under the card). On a
             // tall phone it is wider than the screen: it opens on the next building and slides sideways under a finger.
-            const float headerH = 128, cardH = 300;
+            const float cardH = 300;
+            bool showShortcuts = State.Tutorial == TutorialStep.None;
+            float headerH = showShortcuts ? 174 : 128;
             float size = h - cardH - 20 - headerH + 40;
             // Narrower than the screen: centred, nothing to slide. Wider: its edges stay at the screen's edges.
             float minX = size <= w ? (w - size) / 2 : w - size, maxX = size <= w ? minX : 0;
@@ -148,7 +156,8 @@ namespace Game.View
             else if (float.IsNaN(_mapPanX))
                 _mapPanX = w / 2 - MapArt.Points[Mathf.Clamp(State.CastleIndex, 0, MapArt.Points.Length - 1)].x * size;
             _mapPanX = Mathf.Clamp(_mapPanX, minX, maxX);
-            DragMap(new Rect(0, headerH, w, h - cardH - 20 - headerH), minX, maxX);
+            if (GUI.enabled)
+                DragMap(new Rect(0, headerH, w, h - cardH - 20 - headerH), minX, maxX);
             var mapRect = new Rect(_mapPanX, headerH, size, size);
             if (map != null)
             {
@@ -218,12 +227,79 @@ namespace Game.View
 
             // Title on top.
             _mapTitle ??= new GUIStyle(_pill) { alignment = TextAnchor.MiddleCenter, fontSize = 28, padding = new RectOffset(10, 10, 4, 4) };
-            GUI.Label(new Rect(24, 22, w - 48, 84), Loc.F("Королевство · построено {0} из {1}", built, castles.Count), _mapTitle);
+            float titleWidth = Mathf.Min(w - 48, 720);
+            GUI.Label(new Rect((w - titleWidth) / 2, 12, titleWidth, 52), Loc.F("Королевство · построено {0} из {1}", built, castles.Count), _mapTitle);
+            if (showShortcuts)
+            {
+                float r = Mathf.Min(mapRect.width * 0.060f, 64);
+                float y = mapRect.y - r * 0.70f;
+                float inset = r + 18;
+                var album = new Vector2(Mathf.Max(0, mapRect.xMin) + inset, y);
+                var workshop = new Vector2(Mathf.Min(w, mapRect.xMax) - inset, y);
+                DrawMapShortcut(album, r, GameArt.Part("knight"), OpenAlbum);
+                DrawMapShortcut(workshop, r, MapArt.Workshop ?? UiArt.Hammer,
+                    () => _workshopOpen = true, Game.CanClaimWorkshop(State));
+            }
 
             if (_message != null && Time.time < _messageUntil)
                 GUI.Box(new Rect(60, headerH + 20, w - 120, 96), _message, _toast);
 
             DrawMapCard(new Rect(24, h - cardH - 20, w - 48, cardH), Mathf.Clamp(_mapPick, 0, castles.Count - 1));
+        }
+
+        private void DrawMapShortcut(Vector2 center, float r, Texture2D icon, System.Action onClick, bool ready = false)
+        {
+            if (Event.current.type == EventType.Repaint)
+            {
+                DrawMedalFace(center, r, icon, locked: false, glow: ready, picked: false);
+                if (ready)
+                    GUI.Label(new Rect(center.x + r - 25, center.y - r + 2, 32, 30), "!", _numNext ?? _mapTitle);
+            }
+            float hit = r * 1.1f;
+            if (GUI.Button(new Rect(center.x - hit, center.y - hit, hit * 2, hit * 2), GUIContent.none, _invisible))
+                Later(onClick);
+        }
+
+        private void DrawWorkshop(float w, float h)
+        {
+            Dim(w, h);
+            float width = Mathf.Min(670, w - 48);
+            bool ready = Game.CanClaimWorkshop(State);
+            float height = ready ? 460 : 290;
+            var box = new Rect((w - width) / 2, (h - height) / 2, width, height);
+            NightWindow(box, Loc.T("Мастерская"));
+            if (!ready)
+            {
+                GUI.Label(new Rect(box.x + 30, box.y + 104, width - 60, 64),
+                    Loc.T("Мастер готовит новый подарок за каждые три достроенных здания."), _nightBody);
+                if (GoldButton(new Rect(box.center.x - 125, box.yMax - 90, 250, 62), Loc.T("Готово"), 28))
+                    Later(() => _workshopOpen = false);
+                return;
+            }
+            GUI.Label(new Rect(box.x + 30, box.y + 104, width - 60, 64),
+                Loc.T("Мастер приготовил подарок. Выбери один инструмент для шахты."), _nightBody);
+            const float gap = 12;
+            float tileWidth = (width - 60 - 2 * gap) / 3;
+            void Choice(int i, Tool tool, Texture2D icon, string label)
+            {
+                float x = box.x + 30 + i * (tileWidth + gap);
+                if (icon != null)
+                    GUI.DrawTexture(new Rect(x + (tileWidth - 108) / 2, box.y + 168, 108, 108), icon, ScaleMode.ScaleToFit);
+                if (GoldButton(new Rect(x, box.y + 284, tileWidth, 64), Loc.T(label), 25))
+                    Later(() =>
+                    {
+                        if (!Game.ClaimWorkshop(State, tool)) return;
+                        _s.Save();
+                        _workshopOpen = false;
+                        Sfx.Play("collect");
+                        Say(Loc.F("+1 · {0}", Loc.T(label)));
+                    }, click: false);
+            }
+            Choice(0, Tool.Broom, UiArt.Broom, "Метла");
+            Choice(1, Tool.Hammer, UiArt.Hammer, "Молоток");
+            Choice(2, Tool.Saw, UiArt.Saw, "Пила");
+            if (GUI.Button(new Rect(box.center.x - 125, box.yMax - 90, 250, 62), Loc.T("Позже"), _wood))
+                Later(() => _workshopOpen = false);
         }
 
         /// <summary>
@@ -265,29 +341,9 @@ namespace Game.View
             r *= pop;
             if (Event.current.type != EventType.Repaint) return;
 
-            GUI.DrawTexture(new Rect(c.x - r + 3, c.y - r + 6, r * 2, r * 2), UiArt.SoftDisc(new Color(0, 0, 0, 0.45f)));
-            if (spot == Spot.Next)
-            {
-                float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 3);
-                float g = r * (1.45f + 0.08f * pulse);
-                GUI.DrawTexture(new Rect(c.x - g, c.y - g, g * 2, g * 2), UiArt.SoftDisc(new Color(1f, 0.86f, 0.43f, 0.75f)));
-            }
             bool locked = spot == Spot.Locked;
-            var face = new Rect(c.x - r, c.y - r, r * 2, r * 2);
-            GUI.DrawTexture(face, UiArt.Disc(locked ? MedalLocked : MedalFace, MedalEdge, 2));
-            // The ring: gold for built and next, grey for locked; the picked medallion's ring is a little thicker.
-            // (Fixed widths in the 64 px texture: the textures are cached by their look.)
-            float ringPx = picked ? 6.5f : 5f, ring = r * ringPx / 32;
-            GUI.DrawTexture(face, UiArt.Disc(new Color(0, 0, 0, 0), locked ? MedalLockedRing : MedalGold, ringPx));
-
             var pic = locked ? MapArt.Silhouette(id) : MapArt.Thumb(id);
-            if (pic != null)
-            {
-                float box = (r - ring) * 1.55f;
-                float ph = box, pw = ph * pic.width / pic.height;
-                if (pw > box) { pw = box; ph = pw * pic.height / pic.width; }
-                GUI.DrawTexture(new Rect(c.x - pw / 2, c.y - ph / 2 + r * 0.04f, pw, ph), pic);
-            }
+            DrawMedalFace(c, r, pic, locked, glow: spot == Spot.Next, picked: picked);
 
             // The number on a small plaque under the medallion.
             if (_numBuilt == null)
@@ -305,6 +361,24 @@ namespace Game.View
             float bw = 40 * pop, bh = 28 * pop;
             GUI.Label(new Rect(c.x - bw / 2, c.y + r - bh * 0.45f, bw, bh), (i + 1).ToString(),
                 spot == Spot.Built ? _numBuilt : spot == Spot.Next ? _numNext : _numLocked);
+        }
+
+        private static void DrawMedalFace(Vector2 c, float r, Texture2D pic, bool locked, bool glow, bool picked)
+        {
+            GUI.DrawTexture(new Rect(c.x - r + 3, c.y - r + 6, r * 2, r * 2), UiArt.SoftDisc(new Color(0, 0, 0, 0.45f)));
+            if (glow)
+            {
+                float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 3);
+                float g = r * (1.45f + 0.08f * pulse);
+                GUI.DrawTexture(new Rect(c.x - g, c.y - g, g * 2, g * 2), UiArt.SoftDisc(new Color(1f, 0.86f, 0.43f, 0.75f)));
+            }
+            var face = new Rect(c.x - r, c.y - r, r * 2, r * 2);
+            GUI.DrawTexture(face, UiArt.Disc(locked ? MedalLocked : MedalFace, MedalEdge, 2));
+            float ringPx = picked ? 6.5f : 5f;
+            GUI.DrawTexture(face, UiArt.Disc(new Color(0, 0, 0, 0), locked ? MedalLockedRing : MedalGold, ringPx));
+            if (pic == null) return;
+            float box = (r - r * ringPx / 32) * 1.55f;
+            GUI.DrawTexture(new Rect(c.x - box / 2, c.y - box / 2 + r * 0.04f, box, box), pic, ScaleMode.ScaleToFit);
         }
 
         /// <summary>The card at the bottom: the resident, what they say, and the button back to building.</summary>

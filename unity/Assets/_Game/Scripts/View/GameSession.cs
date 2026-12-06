@@ -30,11 +30,17 @@ namespace Game.View
         {
             var s = new GameSession(new GameLogic(DemoContent.Create()), persistent);
             if (persistent) s.State = SaveStore.Load(s.Game.Catalog, Sdk.LoadCloud());
-            if (s.State == null) s.State = s.Game.NewGame();
-            s.NewGift = s.Game.DailyGrant(s.State, Today);
+            if (s.State == null) s.State = s.Game.NewGame(guided: persistent);
+            s.GrantDaily();
             if (persistent) s.TestStart(Application.absoluteURL);
             s.Save();
             return s;
+        }
+
+        private void GrantDaily()
+        {
+            NewGift = Game.DailyGrant(State, Today);
+            if (NewGift.HasValue && State.Tutorial != TutorialStep.None) State.TutorialGiftPending = true;
         }
 
         /// <summary>
@@ -68,8 +74,8 @@ namespace Game.View
         public void StartOver()
         {
             if (Persistent) SaveStore.Clear();
-            State = Game.NewGame();
-            Game.DailyGrant(State, Today);
+            State = Game.NewGame(guided: Persistent);
+            GrantDaily();
             Save();
         }
 
@@ -82,11 +88,14 @@ namespace Game.View
             State.Tickets = old.Tickets;
             State.Brooms = old.Brooms;
             State.Hammers = old.Hammers;
+            State.Saws = old.Saws;
+            State.WorkshopClaims = old.WorkshopClaims;
             State.DailyDay = old.DailyDay;
             State.Opts = old.Opts;
             State.Score = old.Score;
             State.BestRun = old.BestRun;
             State.Built = old.Built;
+            State.Figures.UnionWith(old.Figures);
             Save();
         }
     }

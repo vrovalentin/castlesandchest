@@ -298,6 +298,91 @@ namespace Game.Core.Tests
         }
 
         [Test]
+        public void GuidedStartContinuesInTheSameRunAfterTakingTheChest()
+        {
+            var s = _game.NewGame(guided: true);
+            var rng = new XorShift32(12345);
+            var start = s.Chests.Single();
+            s.Chests.Clear();
+            CollectionAssert.AreEqual(new[] { "clay" }, _game.OpenChest(s, start, rng));
+            Assert.AreEqual(TutorialStep.PlaceClay, s.Tutorial);
+            Assert.IsTrue(_game.Place(s, 0));
+            Assert.AreEqual(TutorialStep.Mine, s.Tutorial);
+            s.Tickets = 1;
+            var run = _game.NewRun(s, rng);
+            s = SaveMapper.FromSave(SaveMapper.ToSave(s, _cat), _cat);
+            var result = _game.Tap(s, run.Board.Rows - 1, run.Board.Cols / 2, rng);
+            Assert.AreEqual("clay", result.Chests.Single().RewardPart);
+            Assert.AreEqual(TutorialStep.None, s.Tutorial);
+            Assert.AreEqual(run.Moves - 1, s.Run.Moves);
+            Assert.IsFalse(s.OrderClaimed);
+        }
+
+        [Test]
+        public void OrdersDeliverTheirExactPartAndCanOnlyBeClaimedOnce()
+        {
+            var rng = new XorShift32(12345);
+            var s = _game.NewGame();
+            int slot = s.Filled.Length * 2 / 3;
+            for (int i = 0; i < slot; i++) s.Filled[i] = true;
+            string part = _game.OrderPart(s);
+            Assert.IsNotNull(part);
+            s.Tickets = 2;
+            var board = _game.NewRun(s, rng).Board;
+            var order = board[board.Rows - 4, board.Cols / 2];
+            Assert.AreEqual(part, order.RewardPart);
+            for (int i = 0; i < 3; i++) _game.Tap(s, board.Rows - 1, board.Cols / 2, rng);
+            Assert.IsTrue(s.OrderClaimed);
+            var saved = SaveMapper.FromSave(SaveMapper.ToSave(s, _cat), _cat);
+            Assert.IsNull(_game.OrderPart(saved));
+            CollectionAssert.AreEqual(new[] { part }, _game.OpenChest(saved, saved.Chests.Single(ch => ch.RewardPart == part), rng));
+        }
+
+        [Test]
+        public void MovingToNextCastleClosesThePreviousMineAndResetsItsOrder()
+        {
+            var s = _game.NewGame();
+            s.Tickets = 1;
+            var rng = new XorShift32(42);
+            _game.NewRun(s, rng);
+            s.Run.Score = 123;
+            s.OrderClaimed = true;
+            s.Inventory["door"] = 2;
+            int tickets = s.Tickets;
+            _game.NextCastle(s, "door");
+            Assert.IsNull(s.Run, "the old board and its resident reward must not follow the player");
+            Assert.IsFalse(s.OrderClaimed);
+            Assert.AreEqual(123, s.BestRun);
+            Assert.AreEqual(1, s.Count("door"));
+            Assert.IsEmpty(s.Chests);
+            Assert.AreEqual(tickets + _game.Rules.TicketsPerCastle, s.Tickets);
+            var restored = SaveMapper.FromSave(SaveMapper.ToSave(s, _cat), _cat);
+            Assert.IsNull(restored.Run);
+            Assert.IsFalse(restored.OrderClaimed);
+            Assert.AreEqual(1, restored.Count("door"));
+        }
+
+        [Test]
+        public void MovingKeepsOneChosenTopTierPartAndAlbumSurvivesItsUse()
+        {
+            var rng = new XorShift32(12345);
+            var s = _game.NewGame();
+            s.Inventory["window"] = 2;
+            s.Inventory["door"] = 3;
+            s.Inventory["wall"] = 4;
+            _game.OpenChest(s, new Chest(4, 1, "dragon"), rng);
+            s.Add("dragon", -1);
+            CollectionAssert.AreEquivalent(new[] { "window", "door" }, _game.CarryChoices(s));
+            Assert.AreEqual(8, _game.PreviewBurn(s, "door").Parts);
+            _game.NextCastle(s, "door");
+            Assert.AreEqual(1, s.Count("door"));
+            Assert.Zero(s.Count("window"));
+            Assert.Zero(s.Count("wall"));
+            var restored = SaveMapper.FromSave(SaveMapper.ToSave(s, _cat), _cat);
+            Assert.IsTrue(restored.Figures.Contains("dragon"));
+        }
+
+        [Test]
         public void MovingToNextCastleBurnsAllButFigurines()
         {
             var s = _game.NewGame();
@@ -384,6 +469,50 @@ namespace Game.Core.Tests
             var res = _game.UseTool(s, Tool.Hammer, 3, 3, new XorShift32(1));
             Assert.AreEqual(1, res.Size);
             Assert.AreEqual(0, s.Hammers);
+        }
+
+        [TestCase(0, false, 2)]
+        [TestCase(5, false, 3)]
+        [TestCase(5, true, 2)]
+        [TestCase(9, false, 2)]
+        public void SawClearsOnlyItsSpanAndKeepsChests(int col, bool chestInSpan, int size)
+        {
+            var s = _game.NewGame();
+            var b = NoGroupBoard();
+            if (chestInSpan)
+                b[0, col] = new Cell { Id = b.NextId++, Kind = CellKind.Chest, Color = 1, Stars = 2 };
+            s.Run = new RunState { Board = b, Moves = 30 };
+            s.Saws = 1;
+            var expected = Enumerable.Range(System.Math.Max(0, col - 1), size + (chestInSpan ? 1 : 0))
+                .Where(x => !b[0, x].IsChest).Select(x => b[0, x].Id).ToArray();
+            Phase removal = null;
+
+            var res = _game.UseTool(s, Tool.Saw, 0, col, new XorShift32(1), p =>
+            {
+                if (p.Kind == PhaseKind.Remove) removal = p;
+            });
+
+            Assert.AreEqual(size, res.Size);
+            CollectionAssert.AreEqual(expected, removal.Removed);
+            Assert.AreEqual(chestInSpan ? 1 : 0, b.ChestsLeft().Count + res.Chests.Count);
+            Assert.AreEqual(0, s.Saws);
+            Assert.AreEqual(30, s.Run.Moves);
+            Assert.IsNull(_game.UseTool(s, Tool.Saw, 0, col, new XorShift32(1)));
+        }
+
+        [Test]
+        public void WorkshopOpensAfterTutorialAndRewardsEachMilestoneOnce()
+        {
+            var s = _game.NewGame(guided: true);
+            Assert.IsFalse(_game.ClaimWorkshop(s, Tool.Saw));
+            s.Tutorial = TutorialStep.None;
+            Assert.IsTrue(_game.ClaimWorkshop(s, Tool.Saw));
+            Assert.AreEqual(1, s.Saws);
+            Assert.IsFalse(_game.ClaimWorkshop(s, Tool.Broom));
+            s.CastleIndex = 3;
+            Assert.IsTrue(_game.ClaimWorkshop(s, Tool.Broom));
+            Assert.AreEqual(1, s.Brooms);
+            Assert.IsFalse(_game.ClaimWorkshop(s, Tool.Hammer));
         }
 
         [Test]
@@ -554,7 +683,7 @@ namespace Game.Core.Tests
             // The prototype plays buildings 1 and 2; the map order puts others second, so pick them by id.
             var full = DemoContent.Create();
             var two = new Catalog(full.Rules, full.Parts, full.Castles.Where(c => c.Id == "castle_1" || c.Id == "castle_2").OrderBy(c => c.Id).ToArray());
-            var bot = new BalanceBot(new GameLogic(two), rng);
+            var bot = new BalanceBot(new GameLogic(two, residentOrders: false), rng);
             var expected = new[] { new[] { 4, 16, 21, 98, 49 }, new[] { 4, 16, 31, 82, 33 }, new[] { 5, 21, 30, 108, 59 } };
             foreach (var exp in expected)
             {

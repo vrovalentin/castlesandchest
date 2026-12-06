@@ -52,6 +52,8 @@ namespace Game.Core.Tests
             _game.DailyGrant(s, "2026-10-21");
             s.Inventory["wall"] = 3;
             s.AdsToday = 2;
+            s.Saws = 2;
+            s.WorkshopClaims = 3;
             s.Inventory["dragon"] = 1;
             s.Filled[0] = true;
             _game.NewRun(s, rng);
@@ -71,6 +73,8 @@ namespace Game.Core.Tests
             CollectionAssert.AreEqual(s.Filled, t.Filled);
             Assert.AreEqual(s.Tickets, t.Tickets);
             Assert.AreEqual(s.Brooms, t.Brooms);
+            Assert.AreEqual(2, t.Saws);
+            Assert.AreEqual(3, t.WorkshopClaims);
             Assert.AreEqual("2026-10-21", t.DailyDay);
             Assert.AreEqual(s.AdsToday, t.AdsToday);
             Assert.AreEqual(s.Run.Moves, t.Run.Moves);
