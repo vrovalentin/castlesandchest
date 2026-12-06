@@ -64,9 +64,13 @@ def glass(f, sec=0.45, decay=9.0):
 save('pop', glass(2350), 0.6)
 # a tap that does nothing: soft wooden bonk
 save('bonk', mix((0, tone(170, 0.14, 25)), (0, 0.4 * tone(340, 0.08, 40))), 0.55)
-# chest reaches the bottom: coins
-save('chest', mix((0, tone(1318, 0.35, 9)), (0.06, tone(1760, 0.4, 8)), (0.06, 0.3 * tone(3520, 0.25, 14)),
-                  (0, 0.3 * noise(0.05, 60, 0.9))), 0.7)
+# Chest reaches the bottom: a soft wooden landing with no sharp attack.
+# Peak stays low even when several chests land in quick succession.
+x = t(0.20)
+attack = np.sin(np.pi / 2 * np.minimum(x / 0.022, 1)) ** 2
+phase = 2 * np.pi * (285 * x - 250 * x ** 2)
+landing = attack * np.exp(-25 * x) * (np.sin(phase) + 0.14 * np.sin(2 * phase))
+save('chest', landing, 0.24)
 # chest rattling before it opens: four wooden knocks
 save('rattle', mix(*[(i * 0.1, 0.8 * tone(220 + 30 * (i % 2), 0.08, 45)) for i in range(4)],
                    *[(i * 0.1, 0.4 * noise(0.04, 80, 0.4)) for i in range(4)]), 0.6)
@@ -122,4 +126,6 @@ save('fanfare', mix(*[(s, tone(f, 0.9 if i == 3 else 0.35, 3 if i == 3 else 6, '
 # «Забрать»: a quiet little two-note tinkle
 save('collect', mix((0, tone(2093, 0.28, 14)), (0, 0.3 * tone(4186, 0.18, 22)), (0.07, 0.8 * tone(2637, 0.35, 11)),
                     (0.07, 0.25 * tone(5274, 0.2, 20))), 0.45)
+from make_mine_sfx import write_mine_sounds
+write_mine_sounds(out)
 print('ok', sorted(os.listdir(out)))

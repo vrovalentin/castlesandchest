@@ -21,6 +21,9 @@ namespace Game.View
         public static Texture2D ChestOpen(int color) =>
             Load($"Board/chest_{SpriteFactory.ColorNames[Mathf.Clamp(color, 0, SpriteFactory.ColorNames.Length - 1)]}_open");
 
+        public static Texture2D ChestClosed(int color) =>
+            Load($"Board/chest_{SpriteFactory.ColorNames[Mathf.Clamp(color, 0, SpriteFactory.ColorNames.Length - 1)]}");
+
         /// <summary>Icon of a part (Art/Resources/Parts/part_&lt;id&gt;.png).</summary>
         public static Texture2D Part(string id) => Load("Parts/part_" + id);
 
@@ -60,6 +63,16 @@ namespace Game.View
                 GUI.color = old;
             }
             DrawStars(cell, chest.Stars, -0.22f);
+            if (!string.IsNullOrEmpty(chest.RewardPart)) DrawChestReward(cell, chest.RewardPart);
+        }
+
+        public static void DrawChestReward(Rect cell, string id)
+        {
+            float size = cell.width * 0.53f;
+            var badge = new Rect(cell.xMax - size, cell.y, size, size);
+            GUI.DrawTexture(badge, UiArt.Round(new Color32(51, 30, 75, 255), new Color32(255, 214, 110, 255), 12, 3));
+            float pad = size * 0.1f;
+            DrawPart(new Rect(badge.x + pad, badge.y + pad, size - 2 * pad, size - 2 * pad), id, 1);
         }
 
         /// <summary>Same star layout as CellView.ShowStars, in GUI space (cell = the 0.94-unit picture).</summary>

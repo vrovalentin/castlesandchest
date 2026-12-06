@@ -7,10 +7,21 @@ namespace Game.Core
     [Serializable]
     public sealed class GameState
     {
-        public const int CurrentVersion = 3;
+        public const int CurrentVersion = 4;
 
         public int Version = CurrentVersion;
+        public TutorialStep Tutorial;
+        public bool TutorialGiftPending;
+        public bool OrderClaimed;
+        public HashSet<string> Figures = new HashSet<string>();
         public int CastleIndex;
+        /// <summary>While a built castle is being built again: the castle the player was building (-1 otherwise), with its slots and runs.</summary>
+        public int HomeIndex = -1;
+        public bool[] HomeFilled = Array.Empty<bool>();
+        public int HomeRuns;
+        public bool Replaying => HomeIndex >= 0;
+        /// <summary>The furthest castle reached: the one being built, not a built one being built again.</summary>
+        public int Frontier => Replaying ? HomeIndex : CastleIndex;
         /// <summary>Part id → count in storage. Missing id means zero.</summary>
         public Dictionary<string, int> Inventory = new Dictionary<string, int>();
         /// <summary>Collected chests waiting to be opened.</summary>
@@ -22,6 +33,8 @@ namespace Game.Core
         public int Runs;
         public int Brooms;
         public int Hammers;
+        public int Saws;
+        public int WorkshopClaims;
         public int Tickets;
         /// <summary>Day of the last daily gift, like "2026-10-20". Null if never.</summary>
         public string DailyDay;
@@ -42,6 +55,8 @@ namespace Game.Core
 
         public void Add(string partId, int delta) => Inventory[partId] = Count(partId) + delta;
     }
+
+    public enum TutorialStep { None, OpenChest, PlaceClay, Mine }
 
     [Serializable]
     public sealed class RunState

@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Linq;
+using Game.Core;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -96,8 +97,9 @@ namespace Game.View.Tests
             var session = _app.Session;
             session.TestStart("http://192.168.1.235:8080/");
             Assert.AreEqual(0, session.State.CastleIndex, "a plain address changes nothing");
-            session.TestStart("http://192.168.1.235:8080/?castle=2&parts");
-            Assert.AreEqual(1, session.State.CastleIndex);
+            // The number is the place on the map: castle_2 (48 parts) is the fifth.
+            session.TestStart("http://192.168.1.235:8080/?castle=5&parts");
+            Assert.AreEqual(4, session.State.CastleIndex);
             Assert.AreEqual(48, session.State.Filled.Length);
             Assert.AreEqual(15, session.State.Count("clay"), "every part castle 2 needs is in storage");
             yield break;
@@ -118,7 +120,8 @@ namespace Game.View.Tests
             _app.Build.NextCastle();
             Assert.AreEqual(1, s.CastleIndex);
             Assert.AreEqual(tickets + 2, s.Tickets, "a new building gives 2 tickets");
-            Assert.AreEqual(48, s.Filled.Length);
+            Assert.AreEqual(28, s.Filled.Length, "the lighthouse is next on the map");
+            Assert.IsTrue(_app.Build.MapOpen, "the map opens on the next building");
             Assert.AreEqual(1, s.Count("dragon"), "figurines stay");
             yield break;
         }
@@ -166,6 +169,86 @@ namespace Game.View.Tests
         }
 
         [UnityTest]
+        public IEnumerator WorkshopSawOrderAndMoveSurviveSaving()
+        {
+            var session = _app.Session;
+            var game = session.Game;
+            var s = session.State;
+            s.Chests.Clear();
+            Assert.IsTrue(game.ClaimWorkshop(s, Tool.Saw));
+            Assert.IsFalse(game.ClaimWorkshop(s, Tool.Saw), "a gift cannot be claimed twice");
+            // Restore through the same JSON format as an actual app restart.
+            void Reload()
+            {
+                string json = JsonUtility.ToJson(SaveMapper.ToSave(session.State, game.Catalog));
+                session.State = SaveMapper.FromSave(JsonUtility.FromJson<SaveData>(json), game.Catalog);
+            }
+            Reload();
+            s = session.State;
+            Assert.AreEqual(1, s.Saws);
+            Assert.IsFalse(game.CanClaimWorkshop(s));
+            var slots = game.CastleOf(s).Slots;
+            int first = slots.Length * 2 / 3;
+            for (int i = 0; i < first; i++)
+            {
+                s.Add(slots[i], 1);
+                Assert.IsTrue(_app.Build.PlaceSlot(i));
+            }
+            string requested = game.OrderPart(s);
+            Assert.IsNotNull(requested);
+            _app.ShowMine();
+            yield return null;
+            var board = s.Run.Board;
+            int row = board.Rows - 1, col = board.Cols / 2;
+            int moves = s.Run.Moves;
+            _app.Mine.Arm(Tool.Saw);
+            Assert.IsTrue(_app.Mine.TryTap(row, col));
+            float until = Time.realtimeSinceStartup + 10;
+            while (_app.Mine.Busy && Time.realtimeSinceStartup < until) yield return null;
+            Assert.IsFalse(_app.Mine.Busy);
+            Assert.Zero(s.Saws);
+            Assert.AreEqual(moves, s.Run.Moves, "a saw spends no move");
+            _app.ShowBuild();
+            Reload();
+            s = session.State;
+            Assert.Zero(s.Saws, "the spent saw stays spent after reload");
+            _app.ShowMine();
+            yield return null;
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.IsTrue(_app.Mine.TryTap(row, col));
+                until = Time.realtimeSinceStartup + 10;
+                while (_app.Mine.Busy && Time.realtimeSinceStartup < until) yield return null;
+                Assert.IsFalse(_app.Mine.Busy);
+            }
+            Assert.IsTrue(s.OrderClaimed);
+            Assert.IsTrue(s.Chests.Any(ch => ch.RewardPart == requested));
+            _app.ShowBuild();
+            Reload();
+            s = session.State;
+            Assert.IsTrue(s.OrderClaimed);
+            Assert.IsNull(game.OrderPart(s));
+            Assert.Contains(requested, _app.Build.OpenChests());
+            _app.Build.CloseReward();
+            foreach (var id in slots.Skip(game.NextSlot(s))) s.Add(id, 1);
+            _app.Build.PlaceAll();
+            Assert.IsTrue(_app.Build.CastleDonePanel);
+            foreach (var part in game.Catalog.Parts.Where(p => p.Tier < game.Rules.KeepTier))
+                s.Inventory[part.Id] = 0;
+            s.Inventory["door"] = 2;
+            _app.Build.NextCastle();
+            Assert.IsTrue(_app.Build.MapOpen);
+            Assert.AreEqual(1, s.CastleIndex);
+            Assert.AreEqual(1, s.Count("door"));
+            Assert.IsNull(s.Run);
+            Assert.IsFalse(s.OrderClaimed);
+            Reload();
+            Assert.AreEqual(1, session.State.CastleIndex);
+            Assert.AreEqual(1, session.State.Count("door"));
+            Assert.AreEqual(1, session.State.WorkshopClaims);
+        }
+
+        [UnityTest]
         public IEnumerator FirstCastleHasLayerArt()
         {
             var art = _app.Build.Art;
@@ -178,23 +261,21 @@ namespace Game.View.Tests
                 "every layer sits inside the canvas of the blueprint");
             Assert.IsTrue(Enumerable.Range(0, 17).All(art.HasOutline), "every slot has an outline");
 
-            _app.Session.Game.NextCastle(_app.Session.State);
-            art = _app.Build.Art;
-            Assert.IsNotNull(art, "castle_2 layers in Art/Resources/Castles/castle_2");
-            Assert.AreEqual(48, art.Layers.Length);
-            Assert.IsTrue(Enumerable.Range(0, 48).All(art.HasOutline), "every slot of castle_2 has an outline");
-            // A tap on the gate finds it, on castle 2's own tap map.
-            var r = new Rect(0, 0, 1000, 1000);
-            Assert.AreEqual(20, art.SlotAt(r, new Vector2(500, 780), _app.Session.State.Filled, 0));
-
-            // Buildings 3-10 have their layers too.
-            foreach (int n in new[] { 23, 24, 32, 28, 33, 28, 29, 56 })
+            // Every other building has its layers too; castle 2's gate is found on its own tap map.
+            var game = _app.Session.Game;
+            for (int i = 1; i < game.Catalog.Castles.Count; i++)
             {
-                _app.Session.Game.NextCastle(_app.Session.State);
+                game.NextCastle(_app.Session.State);
+                var castle = game.CastleOf(_app.Session.State);
                 art = _app.Build.Art;
-                Assert.IsNotNull(art, $"building with {n} layers");
-                Assert.AreEqual(n, art.Layers.Length);
-                Assert.IsTrue(Enumerable.Range(0, n).All(art.HasOutline));
+                int n = castle.Slots.Length;
+                Assert.IsNotNull(art, $"{castle.Id} layers in Art/Resources/Castles/{castle.Id}");
+                Assert.AreEqual(n, art.Layers.Length, castle.Id);
+                Assert.IsTrue(Enumerable.Range(0, n).All(art.HasOutline), $"every slot of {castle.Id} has an outline");
+                Assert.IsNotNull(MapArt.Thumb(castle.Id), $"{castle.Id} has its picture for the map");
+                Assert.IsNotNull(MapArt.Silhouette(castle.Id), $"{castle.Id} has its silhouette for the map");
+                if (castle.Id == "castle_2")
+                    Assert.AreEqual(20, art.SlotAt(new Rect(0, 0, 1000, 1000), new Vector2(500, 780), _app.Session.State.Filled, 0));
             }
             yield return null;
         }

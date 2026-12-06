@@ -53,13 +53,13 @@ namespace Game.Core.Tests
         public void DemoContentIsValid()
         {
             CollectionAssert.IsEmpty(_cat.Validate());
-            Assert.AreEqual(17, _cat.Castles[0].Slots.Length);
-            Assert.AreEqual(48, _cat.Castles[1].Slots.Length);
-            Assert.AreEqual(23, _cat.Castles[2].Slots.Length);
-            Assert.AreEqual(24, _cat.Castles[3].Slots.Length);
-            CollectionAssert.AreEqual(new[] { 32, 28, 33, 28, 29, 56, 31, 27, 26, 31, 30, 30, 32 }, _cat.Castles.Skip(4).Select(c => c.Slots.Length).ToArray());
-            Assert.AreEqual(17, _cat.Castles.Count);
-            Assert.AreEqual("castle_15", _cat.Castles[16].Id, "the dragon castle is the finale");
+            // Map order: beach, forest, snow, desert, volcano (see MapPoints in BuildScreen.Map.cs).
+            CollectionAssert.AreEqual(new[] { 1, 6, 3, 4, 2, 5, 7, 11, 9, 10, 18, 13, 8, 17, 12, 16, 14, 15 },
+                _cat.Castles.Select(c => int.Parse(c.Id.Substring("castle_".Length))).ToArray());
+            CollectionAssert.AreEqual(new[] { 17, 28, 23, 24, 48, 32, 33, 31, 29, 56, 56, 26, 28, 30, 27, 31, 30, 32 },
+                _cat.Castles.Select(c => c.Slots.Length).ToArray());
+            Assert.AreEqual(18, _cat.Castles.Count);
+            Assert.AreEqual("castle_15", _cat.Castles[17].Id, "the dragon castle is the finale");
             CollectionAssert.DoesNotContain(_cat.Castles[0].PartsOfTier(7), "baker", "a building's own parts stay in that building");
         }
 
@@ -298,6 +298,91 @@ namespace Game.Core.Tests
         }
 
         [Test]
+        public void GuidedStartContinuesInTheSameRunAfterTakingTheChest()
+        {
+            var s = _game.NewGame(guided: true);
+            var rng = new XorShift32(12345);
+            var start = s.Chests.Single();
+            s.Chests.Clear();
+            CollectionAssert.AreEqual(new[] { "clay" }, _game.OpenChest(s, start, rng));
+            Assert.AreEqual(TutorialStep.PlaceClay, s.Tutorial);
+            Assert.IsTrue(_game.Place(s, 0));
+            Assert.AreEqual(TutorialStep.Mine, s.Tutorial);
+            s.Tickets = 1;
+            var run = _game.NewRun(s, rng);
+            s = SaveMapper.FromSave(SaveMapper.ToSave(s, _cat), _cat);
+            var result = _game.Tap(s, run.Board.Rows - 1, run.Board.Cols / 2, rng);
+            Assert.AreEqual("clay", result.Chests.Single().RewardPart);
+            Assert.AreEqual(TutorialStep.None, s.Tutorial);
+            Assert.AreEqual(run.Moves - 1, s.Run.Moves);
+            Assert.IsFalse(s.OrderClaimed);
+        }
+
+        [Test]
+        public void OrdersDeliverTheirExactPartAndCanOnlyBeClaimedOnce()
+        {
+            var rng = new XorShift32(12345);
+            var s = _game.NewGame();
+            int slot = s.Filled.Length * 2 / 3;
+            for (int i = 0; i < slot; i++) s.Filled[i] = true;
+            string part = _game.OrderPart(s);
+            Assert.IsNotNull(part);
+            s.Tickets = 2;
+            var board = _game.NewRun(s, rng).Board;
+            var order = board[board.Rows - 4, board.Cols / 2];
+            Assert.AreEqual(part, order.RewardPart);
+            for (int i = 0; i < 3; i++) _game.Tap(s, board.Rows - 1, board.Cols / 2, rng);
+            Assert.IsTrue(s.OrderClaimed);
+            var saved = SaveMapper.FromSave(SaveMapper.ToSave(s, _cat), _cat);
+            Assert.IsNull(_game.OrderPart(saved));
+            CollectionAssert.AreEqual(new[] { part }, _game.OpenChest(saved, saved.Chests.Single(ch => ch.RewardPart == part), rng));
+        }
+
+        [Test]
+        public void MovingToNextCastleClosesThePreviousMineAndResetsItsOrder()
+        {
+            var s = _game.NewGame();
+            s.Tickets = 1;
+            var rng = new XorShift32(42);
+            _game.NewRun(s, rng);
+            s.Run.Score = 123;
+            s.OrderClaimed = true;
+            s.Inventory["door"] = 2;
+            int tickets = s.Tickets;
+            _game.NextCastle(s, "door");
+            Assert.IsNull(s.Run, "the old board and its resident reward must not follow the player");
+            Assert.IsFalse(s.OrderClaimed);
+            Assert.AreEqual(123, s.BestRun);
+            Assert.AreEqual(1, s.Count("door"));
+            Assert.IsEmpty(s.Chests);
+            Assert.AreEqual(tickets + _game.Rules.TicketsPerCastle, s.Tickets);
+            var restored = SaveMapper.FromSave(SaveMapper.ToSave(s, _cat), _cat);
+            Assert.IsNull(restored.Run);
+            Assert.IsFalse(restored.OrderClaimed);
+            Assert.AreEqual(1, restored.Count("door"));
+        }
+
+        [Test]
+        public void MovingKeepsOneChosenTopTierPartAndAlbumSurvivesItsUse()
+        {
+            var rng = new XorShift32(12345);
+            var s = _game.NewGame();
+            s.Inventory["window"] = 2;
+            s.Inventory["door"] = 3;
+            s.Inventory["wall"] = 4;
+            _game.OpenChest(s, new Chest(4, 1, "dragon"), rng);
+            s.Add("dragon", -1);
+            CollectionAssert.AreEquivalent(new[] { "window", "door" }, _game.CarryChoices(s));
+            Assert.AreEqual(8, _game.PreviewBurn(s, "door").Parts);
+            _game.NextCastle(s, "door");
+            Assert.AreEqual(1, s.Count("door"));
+            Assert.Zero(s.Count("window"));
+            Assert.Zero(s.Count("wall"));
+            var restored = SaveMapper.FromSave(SaveMapper.ToSave(s, _cat), _cat);
+            Assert.IsTrue(restored.Figures.Contains("dragon"));
+        }
+
+        [Test]
         public void MovingToNextCastleBurnsAllButFigurines()
         {
             var s = _game.NewGame();
@@ -319,7 +404,7 @@ namespace Game.Core.Tests
             Assert.AreEqual(0, s.Count("window"));
             Assert.AreEqual(1, s.Count("dragon"));
             Assert.AreEqual(0, s.Chests.Count);
-            Assert.AreEqual(48, s.Filled.Length);
+            Assert.AreEqual(_cat.Castles[1].Slots.Length, s.Filled.Length);
             Assert.AreEqual(0, s.Runs);
             Assert.IsFalse(_game.IsLastCastle(s));
             while (!_game.IsLastCastle(s)) _game.NextCastle(s);
@@ -384,6 +469,50 @@ namespace Game.Core.Tests
             var res = _game.UseTool(s, Tool.Hammer, 3, 3, new XorShift32(1));
             Assert.AreEqual(1, res.Size);
             Assert.AreEqual(0, s.Hammers);
+        }
+
+        [TestCase(0, false, 2)]
+        [TestCase(5, false, 3)]
+        [TestCase(5, true, 2)]
+        [TestCase(9, false, 2)]
+        public void SawClearsOnlyItsSpanAndKeepsChests(int col, bool chestInSpan, int size)
+        {
+            var s = _game.NewGame();
+            var b = NoGroupBoard();
+            if (chestInSpan)
+                b[0, col] = new Cell { Id = b.NextId++, Kind = CellKind.Chest, Color = 1, Stars = 2 };
+            s.Run = new RunState { Board = b, Moves = 30 };
+            s.Saws = 1;
+            var expected = Enumerable.Range(System.Math.Max(0, col - 1), size + (chestInSpan ? 1 : 0))
+                .Where(x => !b[0, x].IsChest).Select(x => b[0, x].Id).ToArray();
+            Phase removal = null;
+
+            var res = _game.UseTool(s, Tool.Saw, 0, col, new XorShift32(1), p =>
+            {
+                if (p.Kind == PhaseKind.Remove) removal = p;
+            });
+
+            Assert.AreEqual(size, res.Size);
+            CollectionAssert.AreEqual(expected, removal.Removed);
+            Assert.AreEqual(chestInSpan ? 1 : 0, b.ChestsLeft().Count + res.Chests.Count);
+            Assert.AreEqual(0, s.Saws);
+            Assert.AreEqual(30, s.Run.Moves);
+            Assert.IsNull(_game.UseTool(s, Tool.Saw, 0, col, new XorShift32(1)));
+        }
+
+        [Test]
+        public void WorkshopOpensAfterTutorialAndRewardsEachMilestoneOnce()
+        {
+            var s = _game.NewGame(guided: true);
+            Assert.IsFalse(_game.ClaimWorkshop(s, Tool.Saw));
+            s.Tutorial = TutorialStep.None;
+            Assert.IsTrue(_game.ClaimWorkshop(s, Tool.Saw));
+            Assert.AreEqual(1, s.Saws);
+            Assert.IsFalse(_game.ClaimWorkshop(s, Tool.Broom));
+            s.CastleIndex = 3;
+            Assert.IsTrue(_game.ClaimWorkshop(s, Tool.Broom));
+            Assert.AreEqual(1, s.Brooms);
+            Assert.IsFalse(_game.ClaimWorkshop(s, Tool.Hammer));
         }
 
         [Test]
@@ -551,7 +680,10 @@ namespace Game.Core.Tests
         public void BotPlaysTheSameGamesAsThePrototype()
         {
             var rng = new XorShift32(12345);
-            var bot = new BalanceBot(new GameLogic(DemoContent.Create(castles: 2)), rng);
+            // The prototype plays buildings 1 and 2; the map order puts others second, so pick them by id.
+            var full = DemoContent.Create();
+            var two = new Catalog(full.Rules, full.Parts, full.Castles.Where(c => c.Id == "castle_1" || c.Id == "castle_2").OrderBy(c => c.Id).ToArray());
+            var bot = new BalanceBot(new GameLogic(two, residentOrders: false), rng);
             var expected = new[] { new[] { 4, 16, 21, 98, 49 }, new[] { 4, 16, 31, 82, 33 }, new[] { 5, 21, 30, 108, 59 } };
             foreach (var exp in expected)
             {
@@ -578,6 +710,77 @@ namespace Game.Core.Tests
                 TestContext.WriteLine($"{_cat.Castles[i].Id}: median {sorted[sorted.Count / 2]} runs, max {sorted.Last()}");
                 Assert.Less(sorted.Last(), BalanceBot.MaxRuns, _cat.Castles[i].Id);
             }
+        }
+
+        [Test]
+        public void BuiltCastleCanBeBuiltAgainAndTheCastleBeingBuiltWaits()
+        {
+            var s = _game.NewGame();
+            _game.NextCastle(s); _game.NextCastle(s);           // building castle 3
+            s.Filled[0] = s.Filled[1] = true;
+            s.Inventory["wall"] = 4;
+            int score = s.Score, built = s.Built, tickets = s.Tickets;
+
+            Assert.IsFalse(_game.CanReplay(s, 2), "the castle being built is not built yet");
+            Assert.IsFalse(_game.CanReplay(s, 3), "locked");
+            Assert.IsTrue(_game.StartReplay(s, 0));
+            Assert.IsTrue(s.Replaying);
+            Assert.AreEqual(0, s.CastleIndex);
+            Assert.AreEqual(2, s.Frontier);
+            Assert.IsTrue(s.Filled.All(f => !f), "built again from empty");
+            Assert.AreEqual(4, s.Count("wall"), "storage stays");
+
+            // Finish it: points for the parts only; then «Далее» goes home, nothing burns, no tickets.
+            var slots = _game.CastleOf(s).Slots;
+            foreach (var id in slots) s.Add(id, 1);
+            for (int k = 0; k < slots.Length; k++) Assert.IsTrue(_game.Place(s, k));
+            int partsOnly = s.Score - score;
+            Assert.IsTrue(_game.IsComplete(s));
+            Assert.IsFalse(_game.IsLastCastle(s));
+            _game.NextCastle(s);
+            Assert.IsFalse(s.Replaying);
+            Assert.AreEqual(2, s.CastleIndex);
+            Assert.IsTrue(s.Filled[0] && s.Filled[1] && !s.Filled[2], "the waiting castle as it was left");
+            Assert.AreEqual(4, s.Count("wall"));
+            Assert.AreEqual(tickets, s.Tickets);
+            Assert.AreEqual(built, s.Built);
+            Assert.AreEqual(slots.Sum(id => Scoring.Place(_cat.TierOf(id))), partsOnly, "points for the parts, no building bonus");
+        }
+
+        [Test]
+        public void ReplayCanSwitchToAnotherBuiltCastleOrGoHome()
+        {
+            var s = _game.NewGame();
+            _game.NextCastle(s); _game.NextCastle(s);
+            s.Filled[0] = true;
+            Assert.IsTrue(_game.StartReplay(s, 1));
+            Assert.IsFalse(_game.CanReplay(s, 1), "already being built again");
+            Assert.IsTrue(_game.StartReplay(s, 0));
+            Assert.AreEqual(2, s.HomeIndex);
+            _game.EndReplay(s);
+            Assert.AreEqual(2, s.CastleIndex);
+            Assert.IsTrue(s.Filled[0]);
+        }
+
+        [Test]
+        public void TextsTranslateToEnglishAndBack()
+        {
+            try
+            {
+                Loc.Load("# comment\nСклад\tStorage\nОчки: {0}\tPoints: {0}\nбилет|билета|билетов\tticket|tickets\nдва\\nряда\ttwo\\nrows\n");
+                Loc.SetLanguage("en-US");
+                Assert.AreEqual("Storage", Loc.T("Склад"));
+                Assert.AreEqual("Points: 5", Loc.F("Очки: {0}", 5));
+                Assert.AreEqual("Нет перевода", Loc.T("Нет перевода"), "missing stays Russian");
+                Assert.AreEqual("ticket", Loc.Plural(1, "билет", "билета", "билетов"));
+                Assert.AreEqual("tickets", Loc.Plural(3, "билет", "билета", "билетов"));
+                Assert.AreEqual("two\nrows", Loc.T("два\nряда"));
+                Loc.SetLanguage("be");
+                Assert.AreEqual("Склад", Loc.T("Склад"));
+                Assert.AreEqual("билетов", Loc.Plural(5, "билет", "билета", "билетов"));
+                Assert.AreEqual("билета", Loc.Plural(22, "билет", "билета", "билетов"));
+            }
+            finally { Loc.SetLanguage("ru"); Loc.Load(null); }
         }
     }
 }
